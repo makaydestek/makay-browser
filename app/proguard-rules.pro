@@ -25,10 +25,16 @@
 -keep class com.makay.browser.ui.VideoPlayerActivity { *; }
 
 # Security-crypto / Tink
+# KeysDownloader isteğe bağlı Google HTTP Client + Joda kullanır; APK'da yoktur.
 -dontwarn com.google.errorprone.annotations.**
 -dontwarn javax.annotation.**
 -dontwarn javax.annotation.concurrent.**
 -dontwarn androidx.security.crypto.**
+-dontwarn com.google.crypto.tink.**
+-dontwarn com.google.api.client.**
+-dontwarn com.google.api.client.http.**
+-dontwarn com.google.api.client.http.javanet.**
+-dontwarn org.joda.time.**
 -keep class androidx.security.crypto.** { *; }
 -keep class com.google.crypto.tink.** { *; }
 
