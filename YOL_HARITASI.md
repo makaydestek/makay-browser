@@ -1,43 +1,38 @@
-# Makay Browser — Yol Haritası (uygulama durumu)
+# Makay Browser — Yol Haritası
 
-Referans: [Samsung Browser](https://play.google.com/store/apps/details?id=com.sec.android.app.sbrowser&hl=tr)
-GitHub: [makaydestek/makay-browser](https://github.com/makaydestek/makay-browser)
+GitHub: https://github.com/makaydestek/makay-browser  
+Release: https://github.com/makaydestek/makay-browser/releases/tag/1.0.1
 
-## Ekosistem uyumu
+## Karar özeti (2026-10-31)
 
-- [x] Kotlin + Compose + AGP 8.7 / Gradle 8.9
-- [x] VERSION.txt + APK-Hazirla + GitHub güncelleme
-- [x] Makay logo / splash / Hakkında (Murat AKAY)
+| Konu | Karar |
+|------|--------|
+| VPN | **WireGuard** (Android standardı). GoodbyeDPI yalnızca Windows — eklenmez |
+| Chromium | Gerek yok (WebView yeterli) |
+| EasyList uzak | Gerek yok — liste APK güncellemesi ile (diğer Makay uygulamaları gibi) |
+| Video PiP | HTML5 URL → ExoPlayer + PiP ✓ |
+| Bulut / OAuth | Beklemede |
+| Keystore | Cleaner ile aynı mekanizma (`keystore/` + `local.properties`) ✓ |
+| Cihaz testi | Uygulama olgunlaşınca |
 
-## Kritik tamamlanan (öncelik sprinti)
+## Release 1.0.1 kontrolü
 
-- [x] WebView: dosya seçici, kamera/mikrofon, konum, SSL iptal, çoklu pencere
-- [x] Varsayılan tarayıcı (RoleManager + APP_BROWSER)
-- [x] Çerez / önbellek / geçmiş / indirme kaydı temizleme
-- [x] İndirme yöneticisi: başlat / durum / iptal / aç
-- [x] Sekme kalıcılığı (SessionStore; gizli mod diske yazılmaz)
-- [x] Gizli mod PIN + biyometrik
-- [x] Korumalı tarama (yerleşik zararlı host/kalıp)
-- [x] Genişletilmiş reklam/izleyici host listesi
-- [x] QR kamera tarama (CameraX + ML Kit)
+- [x] Assetler: `MakayBrowser_v1.0.1.apk` + `.sha256` + `-mapping.txt` (Cleaner formatı)
+- [x] SHA-256 doğrulandı (eşleşiyor)
+- [x] `VERSION.txt` = 1.0.1
+- [x] Güncelleme API: `makaydestek/makay-browser`
 
-## A–H özet
+## Bu sprintte eklenenler
 
-- [x] A Temel tarama
-- [x] B Yer imleri / geçmiş / Quick Access
-- [x] C Gizlilik (VPN hâlâ iskelet)
-- [x] D Eklentiler / kişiselleştirme (menü sürükle UI sonraya)
-- [x] E Medya / içerik (PiP jestleri sonraya)
-- [x] F Sekme grupları + kalıcılık
-- [x] G Yerel asistan (bulut AI sonraya)
-- [x] H Hesap yedek + güncelleme (bulut sync sonraya)
+- [x] WireGuard .conf kaydı + resmi uygulama ile bağlanma
+- [x] Video PiP (ExoPlayer)
+- [x] Yerel şifre yöneticisi (Keystore, senkron yok)
+- [x] ProGuard/R8 sertleştirme
+- [x] Gizlilik politikası (`PRIVACY.md` + uygulama içi)
+- [x] Release keystore (`makay-browser-release.jks`)
 
-## Kalan (sonraki sprint)
+## Sonraki (isteğe bağlı)
 
-1. WireGuard gerçek VPN + kill-switch
-2. Chromium / GeckoView motor seçeneği
-3. EasyList uzaktan güncelleme
-4. Menü sürükle-bırak UI
-5. Video PiP / jest kontrolleri
-6. Bulut senkron / AI API
-7. İlk GitHub Release yayınlama (`APK-Hazirla.bat`)
+- Gömülü WireGuard go-tunnel (NDK)
+- Menü sürükle-sırala UI
+- Bulut senkron / AI (OAuth sonrası)

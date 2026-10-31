@@ -1,0 +1,31 @@
+Makay Browser — Gizlilik Politikası (özet)
+
+Geliştirici: Murat AKAY / Makay Destek
+Paket: com.makay.browser
+Güncelleme: 2026-10-31
+
+1) Cihazda tutulan veriler
+- Yer imleri, geçmiş, Quick Access, indirme kayıtları
+- Şifre yöneticisi (Android Keystore ile şifreli; senkron yok)
+- WireGuard yapılandırması (şifreli tercih deposu)
+- Tema ve tarayıcı ayarları
+
+2) Paylaşılmayanlar
+- Reklam kimliği satışı yok
+- Analitik SDK yok
+- Bulut hesap / OAuth şu an yok
+
+3) Ağ
+- Web tarama: ziyaret edilen siteler
+- Güncelleme: GitHub Releases (makaydestek/makay-browser) + SHA-256 doğrulama
+
+4) Güvenlik
+- R8/ProGuard, SSL iptali, korumalı tarama, reklam/izleyici engelleme
+- Gizli mod + isteğe bağlı PIN/biyometrik
+
+5) WireGuard
+- Yapılandırma cihazda saklanır
+- Tünel resmi WireGuard uygulaması ile kurulur
+- GoodbyeDPI Windows içindir; Android’de kullanılmaz
+
+Tam metin: https://github.com/makaydestek/makay-browser (PRIVACY.md)

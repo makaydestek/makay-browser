@@ -355,6 +355,10 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                             "speak" -> viewModel.speakPage()
                             "save" -> viewModel.savePageOffline()
                             "qr" -> qrLauncher.launch(Intent(context, QrScanActivity::class.java))
+                            "video" -> viewModel.openVideoPip()
+                            "passwords" -> viewModel.openSheet(BrowserSheet.Passwords)
+                            "vpn" -> viewModel.openSheet(BrowserSheet.Vpn)
+                            "privacy_policy" -> viewModel.openSheet(BrowserSheet.PrivacyPolicy)
                         }
                     }
                     BrowserSheet.Bookmarks -> ListSheet("Yer imleri", bookmarks.map { it.title to it.url }) {
@@ -437,7 +441,11 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                             setSecretPinMode = true
                             showSecretPin = true
                         },
-                        onScanQr = { qrLauncher.launch(Intent(context, QrScanActivity::class.java)) }
+                        onScanQr = { qrLauncher.launch(Intent(context, QrScanActivity::class.java)) },
+                        onOpenPasswords = { viewModel.openSheet(BrowserSheet.Passwords) },
+                        onOpenVpn = { viewModel.openSheet(BrowserSheet.Vpn) },
+                        onOpenPrivacyPolicy = { viewModel.openSheet(BrowserSheet.PrivacyPolicy) },
+                        onOpenVideoPip = { viewModel.openVideoPip() }
                     )
                     BrowserSheet.Extensions -> ExtensionsSheet(viewModel)
                     BrowserSheet.Assist -> Column(Modifier.padding(16.dp)) {
@@ -475,6 +483,13 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                         Button(onClick = {
                             qrLauncher.launch(Intent(context, QrScanActivity::class.java))
                         }, modifier = Modifier.fillMaxWidth()) { Text("QR tara") }
+                    }
+                    BrowserSheet.Passwords -> PasswordsSheet(viewModel)
+                    BrowserSheet.Vpn -> VpnSheet(viewModel)
+                    BrowserSheet.PrivacyPolicy -> Column(Modifier.padding(16.dp)) {
+                        Text("Gizlilik politikası", fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                        Spacer(Modifier.height(8.dp))
+                        Text(viewModel.privacyPolicyText(), fontSize = 13.sp)
                     }
                     BrowserSheet.SavedPages -> {
                         val pages by viewModel.savedPages.collectAsState()
@@ -834,13 +849,20 @@ private fun MenuSheet(vm: BrowserViewModel, onAction: (String) -> Unit) {
         "account" to "Hesap",
         "privacy" to "Gizlilik",
         "qr" to "QR",
-        "bookmark" to "Yer imi ekle"
+        "bookmark" to "Yer imi ekle",
+        "video" to "Video PiP",
+        "passwords" to "Şifreler",
+        "vpn" to "WireGuard VPN",
+        "privacy_policy" to "Gizlilik politikası"
     )
     Column(Modifier.padding(16.dp)) {
         Text("Araçlar", fontWeight = FontWeight.Bold, fontSize = 20.sp)
         Spacer(Modifier.height(8.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            (order + listOf("bookmark", "translate", "speak", "save", "groups", "account", "privacy", "qr"))
+            (order + listOf(
+                "bookmark", "translate", "speak", "save", "groups", "account", "privacy",
+                "qr", "video", "passwords", "vpn", "privacy_policy"
+            ))
                 .distinct()
                 .forEach { key ->
                     FilterChip(
@@ -903,6 +925,100 @@ private fun ExtensionsSheet(vm: BrowserViewModel) {
     }
 }
 
+@Composable
+private fun PasswordsSheet(vm: BrowserViewModel) {
+    val list by vm.passwords.collectAsState()
+    var host by remember { mutableStateOf("") }
+    var user by remember { mutableStateOf("") }
+    var pass by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        vm.refreshPasswords()
+        val pageHost = UrlUtils.displayHost(vm.activeTab()?.url.orEmpty())
+        if (host.isBlank()) host = pageHost
+    }
+    Column(Modifier.padding(16.dp)) {
+        Text("Şifre yöneticisi", fontWeight = FontWeight.Bold, fontSize = 20.sp)
+        Text(
+            "Yalnızca bu cihazda, Android Keystore ile şifreli saklanır. Senkron yok.",
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(value = host, onValueChange = { host = it }, label = { Text("Site (host)") }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(value = user, onValueChange = { user = it }, label = { Text("Kullanıcı") }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(
+            value = pass,
+            onValueChange = { pass = it },
+            label = { Text("Şifre") },
+            visualTransformation = PasswordVisualTransformation(),
+            modifier = Modifier.fillMaxWidth()
+        )
+        Button(
+            onClick = {
+                vm.savePassword(host, user, pass)
+                pass = ""
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) { Text("Kaydet") }
+        Spacer(Modifier.height(12.dp))
+        LazyColumn {
+            items(list, key = { it.id }) { c ->
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(c.host, fontWeight = FontWeight.Medium)
+                        Text("${c.username}  •  ••••••••", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    TextButton(onClick = { vm.deletePassword(c.id) }) { Text("Sil") }
+                }
+                HorizontalDivider()
+            }
+        }
+    }
+}
+
+@Composable
+private fun VpnSheet(vm: BrowserViewModel) {
+    var conf by remember { mutableStateOf(vm.wireGuard.loadConfig()?.raw.orEmpty()) }
+    var kill by remember { mutableStateOf(vm.wireGuard.isKillSwitchEnabled()) }
+    Column(Modifier.padding(16.dp)) {
+        Text("WireGuard VPN", fontWeight = FontWeight.Bold, fontSize = 20.sp)
+        Text(
+            "Android’de en yaygın yöntem WireGuard’tır. GoodbyeDPI yalnızca Windows içindir; bu uygulamada kullanılmaz.",
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = conf,
+            onValueChange = { conf = it },
+            label = { Text("WireGuard .conf") },
+            modifier = Modifier.fillMaxWidth().height(180.dp)
+        )
+        SwitchRow("Kill-switch tercihi (uygulama)", kill) {
+            kill = it
+            vm.wireGuard.setKillSwitch(it)
+        }
+        Button(
+            onClick = { vm.saveWireGuardConfig(conf) },
+            modifier = Modifier.fillMaxWidth()
+        ) { Text("Yapılandırmayı kaydet") }
+        Button(
+            onClick = { vm.connectWireGuard() },
+            modifier = Modifier.fillMaxWidth()
+        ) { Text("WireGuard ile bağlan") }
+        TextButton(onClick = { vm.clearWireGuard(); conf = "" }) { Text("Yapılandırmayı sil") }
+        Text(
+            if (vm.wireGuard.isWireGuardInstalled()) "WireGuard yüklü ✓"
+            else "WireGuard uygulaması önerilir (Play Store / F-Droid)",
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SettingsSheet(
@@ -943,7 +1059,11 @@ private fun SettingsSheet(
     onSetDefaultBrowser: () -> Unit,
     onClearData: () -> Unit,
     onSetSecretPin: () -> Unit,
-    onScanQr: () -> Unit
+    onScanQr: () -> Unit,
+    onOpenPasswords: () -> Unit,
+    onOpenVpn: () -> Unit,
+    onOpenPrivacyPolicy: () -> Unit,
+    onOpenVideoPip: () -> Unit
 ) {
     LazyColumn(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         item { Text("Ayarlar", fontWeight = FontWeight.Bold, fontSize = 22.sp) }
@@ -987,6 +1107,10 @@ private fun SettingsSheet(
             }
         }
         item { TextButton(onClick = onScanQr) { Text("QR kod tara") } }
+        item { TextButton(onClick = onOpenPasswords) { Text("Şifre yöneticisi (yalnızca cihaz)") } }
+        item { TextButton(onClick = onOpenVpn) { Text("WireGuard VPN") } }
+        item { TextButton(onClick = onOpenPrivacyPolicy) { Text("Gizlilik politikası") } }
+        item { TextButton(onClick = onOpenVideoPip) { Text("Video PiP aç") } }
         item { Text("Medya & içerik", fontWeight = FontWeight.SemiBold, color = MakayPrimary) }
         item { SwitchRow("Video asistanı", videoAssist, onVideo) }
         item { SwitchRow("Koyu tema zorla", forceDark, onDark) }

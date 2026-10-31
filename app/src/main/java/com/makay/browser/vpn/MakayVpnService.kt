@@ -19,9 +19,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 /**
- * Makay ekosistem VPN servisi.
- * Kullanıcı ayarlardaki uç nokta / yapılandırmayı açtığında yerel TUN arayüzü kurar.
- * Gerçek uzak tünel (WireGuard vb.) sonraki sürümde endpoint bağlanacak şekilde ayrılmıştır.
+ * Yerel VpnService iskeleti (kill-switch / gelecekte gömülü tunnel).
+ * Üretim tüneli: [WireGuardManager] → resmi WireGuard uygulaması (.conf aktarımı).
+ * GoodbyeDPI Windows/WinDivert içindir; Android'de kullanılmaz.
  */
 class MakayVpnService : VpnService() {
 

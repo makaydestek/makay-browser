@@ -20,8 +20,12 @@ import com.makay.browser.data.db.HistoryEntity
 import com.makay.browser.data.db.QuickAccessEntity
 import com.makay.browser.data.db.SavedPageEntity
 import com.makay.browser.data.db.TabGroupEntity
+import com.makay.browser.password.PasswordVault
+import com.makay.browser.password.SavedCredential
 import com.makay.browser.ui.theme.ThemeMode
+import com.makay.browser.ui.VideoPlayerActivity
 import com.makay.browser.vpn.MakayVpnService
+import com.makay.browser.vpn.WireGuardManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -45,7 +49,8 @@ data class ExtensionItem(
 
 enum class BrowserSheet {
     None, Tabs, Menu, Bookmarks, History, Downloads, Settings,
-    Extensions, Assist, Find, QrInfo, SavedPages, TabGroups, Account, Privacy
+    Extensions, Assist, Find, QrInfo, SavedPages, TabGroups, Account, Privacy,
+    Passwords, Vpn, PrivacyPolicy
 }
 
 data class BrowserUiState(
@@ -76,7 +81,15 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     private val accountRepo = MakayAccountRepository(app)
     private val sessionStore = SessionStore(app)
     private val downloadHelper = DownloadHelper(app)
+    private val passwordVault = PasswordVault.get(app)
+    val wireGuard = WireGuardManager.get(app)
     private val gson = Gson()
+
+    private val _passwords = MutableStateFlow(passwordVault.listAll())
+    val passwords: StateFlow<List<SavedCredential>> = _passwords.asStateFlow()
+
+    private val _pendingVideo = MutableStateFlow<Pair<String, String>?>(null)
+    val pendingVideo: StateFlow<Pair<String, String>?> = _pendingVideo
 
     private var tts: TextToSpeech? = null
 
@@ -230,6 +243,98 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+
+    fun refreshPasswords() {
+        _passwords.value = passwordVault.listAll()
+    }
+
+    fun savePassword(host: String, username: String, password: String) {
+        if (host.isBlank() || password.isBlank()) {
+            snack("Host ve şifre gerekli")
+            return
+        }
+        passwordVault.upsert(
+            SavedCredential(host = host, username = username, password = password)
+        )
+        refreshPasswords()
+        snack("Şifre cihazda şifreli kaydedildi")
+    }
+
+    fun deletePassword(id: String) {
+        passwordVault.delete(id)
+        refreshPasswords()
+        snack("Şifre silindi")
+    }
+
+    fun credentialsForActivePage(): List<SavedCredential> {
+        val url = activeTab()?.url.orEmpty()
+        return passwordVault.findForUrl(url)
+    }
+
+    fun saveWireGuardConfig(text: String) {
+        runCatching {
+            wireGuard.saveConfig(text)
+            snack("WireGuard yapılandırması kaydedildi")
+        }.onFailure { snack(it.message ?: "Geçersiz yapılandırma") }
+    }
+
+    fun connectWireGuard() {
+        val msg = wireGuard.openWireGuardOrStore(getApplication())
+        snack(msg)
+    }
+
+    fun clearWireGuard() {
+        wireGuard.clearConfig()
+        snack("VPN yapılandırması silindi")
+    }
+
+    fun openVideoPip() {
+        _ui.update { it.copy(pendingJs = VideoDetectScript.EXTRACT, sheet = BrowserSheet.None) }
+    }
+
+    fun consumePendingVideo() {
+        _pendingVideo.value = null
+    }
+
+    fun handleVideoDetectResult(json: String) {
+        val cleaned = json.trim().removeSurrounding("\"").replace("\\\"", "\"")
+        val obj = runCatching { JSONObject(cleaned) }.getOrNull() ?: return
+        if (!obj.optBoolean("ok")) {
+            snack(
+                when (obj.optString("reason")) {
+                    "blob" -> "Bu video akışı yakalanamadı (blob)"
+                    "no_video" -> "Sayfada video bulunamadı"
+                    else -> "Video URL bulunamadı"
+                }
+            )
+            return
+        }
+        val src = obj.optString("src")
+        val title = obj.optString("title")
+        if (src.isBlank()) {
+            snack("Video URL boş")
+            return
+        }
+        _pendingVideo.value = src to title
+        val ctx = getApplication<Application>()
+        ctx.startActivity(
+            VideoPlayerActivity.intent(ctx, src, title).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        consumePendingVideo()
+    }
+
+    fun privacyPolicyText(): String = """
+        Makay Browser gizlilik özeti
+        
+        • Yer imleri, geçmiş, şifreler ve VPN yapılandırması yalnızca bu cihazda tutulur.
+        • Şifreler Android Keystore ile şifrelenir; bulut senkronu yoktur.
+        • Güncelleme denetimi: github.com/makaydestek/makay-browser
+        • Reklam/izleyici engelleme ve korumalı tarama cihaz üzerinde çalışır.
+        • WireGuard: yapılandırma cihazda saklanır; tünel resmi WireGuard uygulaması ile kurulur.
+        • GoodbyeDPI Windows içindir; Android’de kullanılmaz.
+        
+        Tam metin: uygulama deposundaki PRIVACY.md
+    """.trimIndent()
 
     fun extensions(): List<ExtensionItem> {
         val type = object : TypeToken<List<ExtensionItem>>() {}.type

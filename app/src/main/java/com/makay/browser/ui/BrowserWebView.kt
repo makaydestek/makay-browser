@@ -368,12 +368,16 @@ fun BrowserWebView(
         val js = pendingJs ?: return@LaunchedEffect
         val wv = webRef.firstOrNull() ?: return@LaunchedEffect
         wv.evaluateJavascript(js) { result ->
-            if (js.contains("innerText") || js.contains("JSON.stringify")) {
-                val cleaned = result?.trim()?.removeSurrounding("\"")
-                    ?.replace("\\\"", "\"")
-                    ?.replace("\\n", "\n")
-                if (!cleaned.isNullOrBlank() && cleaned.startsWith("{")) {
-                    viewModel.applyReaderExtract(cleaned)
+            val cleaned = result?.trim()?.removeSurrounding("\"")
+                ?.replace("\\\"", "\"")
+                ?.replace("\\n", "\n")
+            if (!cleaned.isNullOrBlank() && cleaned.startsWith("{")) {
+                when {
+                    cleaned.contains("\"src\"") && cleaned.contains("\"ok\"") ->
+                        viewModel.handleVideoDetectResult(cleaned)
+                    cleaned.contains("innerText") || cleaned.contains("\"text\"") ->
+                        viewModel.applyReaderExtract(cleaned)
+                    else -> viewModel.applyReaderExtract(cleaned)
                 }
             }
         }
