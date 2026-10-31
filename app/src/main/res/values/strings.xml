@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Makay Browser</string>
+    <string name="vpn_service_label">Makay Browser VPN</string>
+    <string name="search_hint">Ara veya adres girin</string>
+    <string name="bookmarks">Yer imleri</string>
+    <string name="history">Geçmiş</string>
+    <string name="settings">Ayarlar</string>
+    <string name="secret_mode">Gizli mod</string>
+    <string name="tabs">Sekmeler</string>
+    <string name="extensions">Eklentiler</string>
+    <string name="assist">Makay Asistan</string>
+    <string name="github_repo_url">https://github.com/makaydestek/makay-browser</string>
+    <string name="github_releases_url">https://github.com/makaydestek/makay-browser/releases</string>
+    <string name="update_check">Güncelleme kontrol et</string>
+</resources>

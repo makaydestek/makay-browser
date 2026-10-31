@@ -1,0 +1,142 @@
+package com.makay.browser.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+enum class ToolbarPosition { BOTTOM, TOP }
+enum class SearchEngine(val label: String, val queryUrl: String) {
+    GOOGLE("Google", "https://www.google.com/search?q="),
+    DUCKDUCKGO("DuckDuckGo", "https://duckduckgo.com/?q="),
+    BING("Bing", "https://www.bing.com/search?q="),
+    YANDEX("Yandex", "https://yandex.com/search/?text=")
+}
+
+class BrowserPreferences private constructor(context: Context) {
+
+    private val prefs: SharedPreferences =
+        context.applicationContext.getSharedPreferences("browser_prefs", Context.MODE_PRIVATE)
+
+    private fun <T> flowOf(key: String, read: () -> T): MutableStateFlow<T> =
+        MutableStateFlow(read()).also { /* seeded */ }
+
+    private val _searchEngine = MutableStateFlow(readEngine())
+    val searchEngine: StateFlow<SearchEngine> = _searchEngine.asStateFlow()
+
+    private val _toolbarPosition = MutableStateFlow(
+        runCatching { ToolbarPosition.valueOf(prefs.getString("toolbar", ToolbarPosition.BOTTOM.name)!!) }
+            .getOrDefault(ToolbarPosition.BOTTOM)
+    )
+    val toolbarPosition: StateFlow<ToolbarPosition> = _toolbarPosition.asStateFlow()
+
+    private val _adBlock = MutableStateFlow(prefs.getBoolean("ad_block", true))
+    val adBlock: StateFlow<Boolean> = _adBlock.asStateFlow()
+
+    private val _trackerBlock = MutableStateFlow(prefs.getBoolean("tracker_block", true))
+    val trackerBlock: StateFlow<Boolean> = _trackerBlock.asStateFlow()
+
+    private val _forceDark = MutableStateFlow(prefs.getBoolean("force_dark", false))
+    val forceDark: StateFlow<Boolean> = _forceDark.asStateFlow()
+
+    private val _desktopMode = MutableStateFlow(prefs.getBoolean("desktop_mode", false))
+    val desktopMode: StateFlow<Boolean> = _desktopMode.asStateFlow()
+
+    private val _javascript = MutableStateFlow(prefs.getBoolean("javascript", true))
+    val javascript: StateFlow<Boolean> = _javascript.asStateFlow()
+
+    private val _blockPopups = MutableStateFlow(prefs.getBoolean("block_popups", true))
+    val blockPopups: StateFlow<Boolean> = _blockPopups.asStateFlow()
+
+    private val _videoAssistant = MutableStateFlow(prefs.getBoolean("video_assistant", true))
+    val videoAssistant: StateFlow<Boolean> = _videoAssistant.asStateFlow()
+
+    private val _safeBrowsing = MutableStateFlow(prefs.getBoolean("safe_browsing", true))
+    val safeBrowsing: StateFlow<Boolean> = _safeBrowsing.asStateFlow()
+
+    private val _secretStay = MutableStateFlow(prefs.getBoolean("secret_stay", false))
+    val secretStay: StateFlow<Boolean> = _secretStay.asStateFlow()
+
+    private val _secretScreenshots = MutableStateFlow(prefs.getBoolean("secret_shots", false))
+    val secretScreenshots: StateFlow<Boolean> = _secretScreenshots.asStateFlow()
+
+    private val _historyDays = MutableStateFlow(prefs.getInt("history_days", 90))
+    val historyDays: StateFlow<Int> = _historyDays.asStateFlow()
+
+    private val _menuOrder = MutableStateFlow(
+        prefs.getString("menu_order", DEFAULT_MENU) ?: DEFAULT_MENU
+    )
+    val menuOrder: StateFlow<String> = _menuOrder.asStateFlow()
+
+    private val _extensionsJson = MutableStateFlow(
+        prefs.getString("extensions", DEFAULT_EXTENSIONS) ?: DEFAULT_EXTENSIONS
+    )
+    val extensionsJson: StateFlow<String> = _extensionsJson.asStateFlow()
+
+    private val _vpnEnabled = MutableStateFlow(prefs.getBoolean("vpn_enabled", false))
+    val vpnEnabled: StateFlow<Boolean> = _vpnEnabled.asStateFlow()
+
+    private val _vpnEndpoint = MutableStateFlow(prefs.getString("vpn_endpoint", "") ?: "")
+    val vpnEndpoint: StateFlow<String> = _vpnEndpoint.asStateFlow()
+
+    private val _accountEmail = MutableStateFlow(prefs.getString("account_email", "") ?: "")
+    val accountEmail: StateFlow<String> = _accountEmail.asStateFlow()
+
+    private val _syncEnabled = MutableStateFlow(prefs.getBoolean("sync_enabled", false))
+    val syncEnabled: StateFlow<Boolean> = _syncEnabled.asStateFlow()
+
+    private val _dataSaver = MutableStateFlow(prefs.getBoolean("data_saver", false))
+    val dataSaver: StateFlow<Boolean> = _dataSaver.asStateFlow()
+
+    fun setSearchEngine(engine: SearchEngine) {
+        prefs.edit().putString("search_engine", engine.name).apply()
+        _searchEngine.value = engine
+    }
+
+    fun setToolbarPosition(pos: ToolbarPosition) {
+        prefs.edit().putString("toolbar", pos.name).apply()
+        _toolbarPosition.value = pos
+    }
+
+    fun setAdBlock(v: Boolean) { prefs.edit().putBoolean("ad_block", v).apply(); _adBlock.value = v }
+    fun setTrackerBlock(v: Boolean) { prefs.edit().putBoolean("tracker_block", v).apply(); _trackerBlock.value = v }
+    fun setForceDark(v: Boolean) { prefs.edit().putBoolean("force_dark", v).apply(); _forceDark.value = v }
+    fun setDesktopMode(v: Boolean) { prefs.edit().putBoolean("desktop_mode", v).apply(); _desktopMode.value = v }
+    fun setJavascript(v: Boolean) { prefs.edit().putBoolean("javascript", v).apply(); _javascript.value = v }
+    fun setBlockPopups(v: Boolean) { prefs.edit().putBoolean("block_popups", v).apply(); _blockPopups.value = v }
+    fun setVideoAssistant(v: Boolean) { prefs.edit().putBoolean("video_assistant", v).apply(); _videoAssistant.value = v }
+    fun setSafeBrowsing(v: Boolean) { prefs.edit().putBoolean("safe_browsing", v).apply(); _safeBrowsing.value = v }
+    fun setSecretStay(v: Boolean) { prefs.edit().putBoolean("secret_stay", v).apply(); _secretStay.value = v }
+    fun setSecretScreenshots(v: Boolean) { prefs.edit().putBoolean("secret_shots", v).apply(); _secretScreenshots.value = v }
+    fun setHistoryDays(v: Int) { prefs.edit().putInt("history_days", v).apply(); _historyDays.value = v }
+    fun setMenuOrder(v: String) { prefs.edit().putString("menu_order", v).apply(); _menuOrder.value = v }
+    fun setExtensionsJson(v: String) { prefs.edit().putString("extensions", v).apply(); _extensionsJson.value = v }
+    fun setVpnEnabled(v: Boolean) { prefs.edit().putBoolean("vpn_enabled", v).apply(); _vpnEnabled.value = v }
+    fun setVpnEndpoint(v: String) { prefs.edit().putString("vpn_endpoint", v).apply(); _vpnEndpoint.value = v }
+    fun setAccountEmail(v: String) { prefs.edit().putString("account_email", v).apply(); _accountEmail.value = v }
+    fun setSyncEnabled(v: Boolean) { prefs.edit().putBoolean("sync_enabled", v).apply(); _syncEnabled.value = v }
+    fun setDataSaver(v: Boolean) { prefs.edit().putBoolean("data_saver", v).apply(); _dataSaver.value = v }
+
+    fun hasSecretPassword(): Boolean = !prefs.getString("secret_pin", null).isNullOrBlank()
+    fun setSecretPassword(pin: String) { prefs.edit().putString("secret_pin", pin).apply() }
+    fun checkSecretPassword(pin: String): Boolean = prefs.getString("secret_pin", null) == pin
+    fun clearSecretPassword() { prefs.edit().remove("secret_pin").apply() }
+
+    private fun readEngine(): SearchEngine {
+        val name = prefs.getString("search_engine", SearchEngine.GOOGLE.name)
+        return runCatching { SearchEngine.valueOf(name!!) }.getOrDefault(SearchEngine.GOOGLE)
+    }
+
+    companion object {
+        const val DEFAULT_MENU = "bookmarks,history,downloads,extensions,reader,find,share,desktop,secret,settings,assist"
+        const val DEFAULT_EXTENSIONS =
+            """[{"id":"adblock","name":"Reklam Engelleyici","enabled":true,"type":"content_blocker"},{"id":"translate","name":"Çevirmen","enabled":true,"type":"translate"},{"id":"dark","name":"Koyu Tema Zorla","enabled":false,"type":"dark"},{"id":"shopping","name":"Akıllı Alışveriş","enabled":false,"type":"shopping"}]"""
+
+        @Volatile private var instance: BrowserPreferences? = null
+        fun get(context: Context): BrowserPreferences =
+            instance ?: synchronized(this) {
+                instance ?: BrowserPreferences(context.applicationContext).also { instance = it }
+            }
+    }
+}

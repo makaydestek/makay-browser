@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Adaptive ikon on yuzu: geometrik M + tarayici kuresi -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Beyaz M -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M24,78 L24,30 L37,30 L54,58 L71,30 L84,30 L84,78 L72,78 L72,48 L58,72 L50,72 L36,48 L36,78 Z" />
+
+    <!-- Tarayici rozeti -->
+    <path
+        android:fillColor="#3F8CFF"
+        android:pathData="M78,76 m-16,0 a16,16 0 1,0 32,0 a16,16 0 1,0 -32,0" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M78,76 m-10.5,0 a10.5,10.5 0 1,0 21,0 a10.5,10.5 0 1,0 -21,0" />
+    <path
+        android:fillColor="#3F8CFF"
+        android:pathData="M68,75.2 h20 v2.2 h-20 z" />
+    <path
+        android:fillColor="#3F8CFF"
+        android:pathData="M76.9,66 v20 h2.2 v-20 z" />
+    <path
+        android:fillColor="#FF9F0A"
+        android:pathData="M78,67.2 a2,2 0 1,1 0.01,0 z" />
+</vector>

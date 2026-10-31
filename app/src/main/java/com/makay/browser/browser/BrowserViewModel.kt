@@ -1,0 +1,679 @@
+package com.makay.browser.browser
+
+import android.app.Application
+import android.content.Intent
+import android.net.Uri
+import android.speech.tts.TextToSpeech
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
+import com.makay.browser.account.MakayAccountRepository
+import com.makay.browser.assist.BrowsingAssist
+import com.makay.browser.data.BrowserPreferences
+import com.makay.browser.data.SearchEngine
+import com.makay.browser.data.ThemeRepository
+import com.makay.browser.data.ToolbarPosition
+import com.makay.browser.data.db.BookmarkEntity
+import com.makay.browser.data.db.BrowserDatabase
+import com.makay.browser.data.db.HistoryEntity
+import com.makay.browser.data.db.QuickAccessEntity
+import com.makay.browser.data.db.SavedPageEntity
+import com.makay.browser.data.db.TabGroupEntity
+import com.makay.browser.ui.theme.ThemeMode
+import com.makay.browser.vpn.MakayVpnService
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.File
+import java.util.Locale
+import java.util.UUID
+
+data class ExtensionItem(
+    val id: String,
+    val name: String,
+    val enabled: Boolean,
+    val type: String
+)
+
+enum class BrowserSheet {
+    None, Tabs, Menu, Bookmarks, History, Downloads, Settings,
+    Extensions, Assist, Find, QrInfo, SavedPages, TabGroups, Account, Privacy
+}
+
+data class BrowserUiState(
+    val tabs: List<BrowserTab> = listOf(BrowserTab()),
+    val activeTabId: String = "",
+    val secretMode: Boolean = false,
+    val addressText: String = "",
+    val sheet: BrowserSheet = BrowserSheet.None,
+    val findQuery: String = "",
+    val pageTextCache: String = "",
+    val assistAnswer: String = "",
+    val adsBlocked: Long = 0,
+    val trackersBlocked: Long = 0,
+    val snackbar: String? = null,
+    val pendingLoadUrl: String? = null,
+    val pendingJs: String? = null,
+    val pendingFind: String? = null,
+    val pendingNav: String? = null,
+    val webReloadToken: Long = 0
+)
+
+class BrowserViewModel(app: Application) : AndroidViewModel(app) {
+
+    val prefs = BrowserPreferences.get(app)
+    val themeRepo = ThemeRepository.getInstance(app)
+    private val db = BrowserDatabase.get(app)
+    val adBlock = AdBlockEngine(app)
+    private val accountRepo = MakayAccountRepository(app)
+    private val sessionStore = SessionStore(app)
+    private val downloadHelper = DownloadHelper(app)
+    private val gson = Gson()
+
+    private var tts: TextToSpeech? = null
+
+    private val _ui = MutableStateFlow(restoreOrFreshSession())
+    val ui: StateFlow<BrowserUiState> = _ui.asStateFlow()
+
+    private val _unsafePrompt = MutableStateFlow<String?>(null)
+    val unsafePrompt: StateFlow<String?> = _unsafePrompt
+
+    private val _sslPrompt = MutableStateFlow<String?>(null)
+    val sslPrompt: StateFlow<String?> = _sslPrompt
+
+    private val _isDefaultBrowser = MutableStateFlow(false)
+    val isDefaultBrowser: StateFlow<Boolean> = _isDefaultBrowser
+
+    val bookmarks = db.bookmarks().observe(false)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val secretBookmarks = db.bookmarks().observe(true)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val history = db.history().observeRecent(
+        System.currentTimeMillis() - prefs.historyDays.value * 86_400_000L
+    ).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val quickAccess = db.quickAccess().observe()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val downloads = db.downloads().observe()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val savedPages = db.savedPages().observe(false)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val tabGroups = db.tabGroups().observe()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    init {
+        refreshDefaultBrowserFlag()
+        viewModelScope.launch(Dispatchers.IO) {
+            val cutoff = System.currentTimeMillis() - prefs.historyDays.value * 86_400_000L
+            db.history().pruneOlderThan(cutoff)
+            seedQuickAccessIfEmpty()
+        }
+        if (prefs.secretStay.value && !prefs.hasSecretPassword()) {
+            _ui.update { it.copy(secretMode = true) }
+        }
+    }
+
+    private fun restoreOrFreshSession(): BrowserUiState {
+        val saved = sessionStore.load()
+        if (saved != null && saved.tabs.isNotEmpty()) {
+            val tabs = saved.tabs.map {
+                BrowserTab(
+                    id = it.id,
+                    title = it.title.ifBlank { "Sekme" },
+                    url = it.url,
+                    groupId = it.groupId,
+                    desktopMode = it.desktopMode
+                )
+            }
+            val active = tabs.firstOrNull { it.id == saved.activeTabId }?.id ?: tabs.first().id
+            return BrowserUiState(
+                tabs = tabs,
+                activeTabId = active,
+                addressText = tabs.firstOrNull { it.id == active }?.url.orEmpty(),
+                pendingLoadUrl = tabs.firstOrNull { it.id == active }?.url?.takeIf { it.isNotBlank() }
+            )
+        }
+        val tab = BrowserTab()
+        return BrowserUiState(tabs = listOf(tab), activeTabId = tab.id)
+    }
+
+    fun persistSession() {
+        val s = _ui.value
+        sessionStore.save(s.tabs, s.activeTabId, s.secretMode)
+    }
+
+    fun refreshDefaultBrowserFlag() {
+        _isDefaultBrowser.value = DefaultBrowserHelper.isDefaultBrowser(getApplication())
+    }
+
+    fun warnUnsafeUrl(url: String) {
+        _unsafePrompt.value = url
+        snack("Güvensiz site engellendi")
+    }
+
+    fun dismissUnsafe() {
+        _unsafePrompt.value = null
+    }
+
+    fun proceedUnsafe(url: String) {
+        _unsafePrompt.value = null
+        // Tek seferlik yükleme (safe browsing geçici bypass değil — kullanıcı onaylı)
+        _ui.update { it.copy(pendingLoadUrl = url, addressText = url) }
+        patchActive { it.copy(url = url) }
+    }
+
+    fun warnSsl(url: String) {
+        _sslPrompt.value = url.ifBlank { "bilinmeyen" }
+        snack("SSL sertifika hatası — bağlantı iptal edildi")
+    }
+
+    fun dismissSsl() {
+        _sslPrompt.value = null
+    }
+
+    fun snackDownloadStarted() = snack("İndirme başladı")
+
+    fun clearBrowsingData(
+        cookies: Boolean,
+        cache: Boolean,
+        history: Boolean,
+        downloadsMeta: Boolean
+    ) {
+        viewModelScope.launch {
+            if (cookies || history || downloadsMeta) {
+                BrowsingDataCleaner.clearAll(
+                    getApplication(),
+                    includeHistory = history,
+                    includeDownloadsMeta = downloadsMeta
+                )
+            }
+            if (cache) BrowsingDataCleaner.clearCache(getApplication())
+            if (cookies) BrowsingDataCleaner.clearCookiesOnly()
+            snack("Tarama verileri temizlendi")
+        }
+    }
+
+    fun cancelDownload(item: com.makay.browser.data.db.DownloadEntity) {
+        viewModelScope.launch(Dispatchers.IO) {
+            downloadHelper.parseSystemId(item.status)?.let { downloadHelper.cancel(it) }
+            db.downloads().delete(item)
+            snack("İndirme iptal edildi")
+        }
+    }
+
+    fun openDownload(item: com.makay.browser.data.db.DownloadEntity) {
+        val id = downloadHelper.parseSystemId(item.status) ?: return
+        val uri = downloadHelper.openDownload(id) ?: return
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "*/*")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { getApplication<Application>().startActivity(intent) }
+            .onFailure { snack("Dosya açılamadı") }
+    }
+
+    fun refreshDownloadStatuses() {
+        viewModelScope.launch(Dispatchers.IO) {
+            downloads.value.forEach { item ->
+                val sid = downloadHelper.parseSystemId(item.status) ?: return@forEach
+                val st = downloadHelper.queryStatus(sid)
+                if (!item.status.startsWith(st)) {
+                    db.downloads().update(item.copy(status = "$st:$sid"))
+                }
+            }
+        }
+    }
+
+    fun extensions(): List<ExtensionItem> {
+        val type = object : TypeToken<List<ExtensionItem>>() {}.type
+        return runCatching {
+            gson.fromJson<List<ExtensionItem>>(prefs.extensionsJson.value, type)
+        }.getOrDefault(emptyList())
+    }
+
+    fun setExtensionEnabled(id: String, enabled: Boolean) {
+        val updated = extensions().map { if (it.id == id) it.copy(enabled = enabled) else it }
+        prefs.setExtensionsJson(gson.toJson(updated))
+        snack("Eklenti güncellendi")
+    }
+
+    fun openSheet(sheet: BrowserSheet) = _ui.update { it.copy(sheet = sheet) }
+    fun closeSheet() = _ui.update { it.copy(sheet = BrowserSheet.None) }
+    fun clearSnackbar() = _ui.update { it.copy(snackbar = null) }
+    fun consumePendingLoad() = _ui.update { it.copy(pendingLoadUrl = null) }
+    fun consumePendingJs() = _ui.update { it.copy(pendingJs = null) }
+    fun consumePendingFind() = _ui.update { it.copy(pendingFind = null) }
+    fun consumePendingNav() = _ui.update { it.copy(pendingNav = null) }
+    fun navBack() = _ui.update { it.copy(pendingNav = "back") }
+    fun navForward() = _ui.update { it.copy(pendingNav = "forward") }
+    fun navReload() = _ui.update { it.copy(pendingNav = "reload") }
+
+    fun activeTab(): BrowserTab? {
+        val s = _ui.value
+        return s.tabs.firstOrNull { it.id == s.activeTabId } ?: s.tabs.firstOrNull()
+    }
+
+    fun updateAddress(text: String) = _ui.update { it.copy(addressText = text) }
+
+    fun submitAddress(raw: String) {
+        val url = UrlUtils.normalizeInput(raw, prefs.searchEngine.value)
+        loadUrl(url)
+    }
+
+    fun loadUrl(url: String) {
+        _ui.update { state ->
+            val tabs = state.tabs.map { t ->
+                if (t.id == state.activeTabId) t.copy(url = url, isLoading = true, progress = 0)
+                else t
+            }
+            state.copy(
+                tabs = tabs,
+                addressText = url,
+                pendingLoadUrl = url,
+                sheet = BrowserSheet.None
+            )
+        }
+    }
+
+    fun onPageStarted(url: String) {
+        patchActive { it.copy(url = url, isLoading = true, progress = 0, title = it.title) }
+        _ui.update { it.copy(addressText = url) }
+    }
+
+    fun onProgress(p: Int) = patchActive { it.copy(progress = p) }
+
+    fun onPageFinished(url: String, title: String, canBack: Boolean, canForward: Boolean) {
+        patchActive {
+            it.copy(
+                url = url,
+                title = title.ifBlank { UrlUtils.displayHost(url) },
+                isLoading = false,
+                progress = 100,
+                canGoBack = canBack,
+                canGoForward = canForward
+            )
+        }
+        _ui.update {
+            it.copy(
+                addressText = url,
+                adsBlocked = adBlock.adsBlocked,
+                trackersBlocked = adBlock.trackersBlocked
+            )
+        }
+        if (!_ui.value.secretMode && UrlUtils.isHttp(url)) {
+            viewModelScope.launch(Dispatchers.IO) {
+                db.history().insert(
+                    HistoryEntity(title = title.ifBlank { url }, url = url, secret = false)
+                )
+                bumpQuickAccess(title.ifBlank { UrlUtils.displayHost(url) }, url)
+            }
+            persistSession()
+        }
+        injectPageHelpers()
+    }
+
+    fun onNavigationState(canBack: Boolean, canForward: Boolean) {
+        patchActive { it.copy(canGoBack = canBack, canGoForward = canForward) }
+    }
+
+    fun newTab(url: String = "", secret: Boolean = _ui.value.secretMode) {
+        val tab = BrowserTab(url = url, isSecret = secret, title = if (url.isBlank()) "Yeni sekme" else url)
+        _ui.update {
+            it.copy(
+                tabs = it.tabs + tab,
+                activeTabId = tab.id,
+                addressText = url,
+                pendingLoadUrl = url.ifBlank { null },
+                sheet = BrowserSheet.None
+            )
+        }
+        persistSession()
+    }
+
+    fun closeTab(id: String) {
+        _ui.update { state ->
+            val remaining = state.tabs.filterNot { it.id == id }
+            val tabs = remaining.ifEmpty { listOf(BrowserTab(isSecret = state.secretMode)) }
+            val active = when {
+                state.activeTabId != id -> state.activeTabId
+                else -> tabs.last().id
+            }
+            state.copy(tabs = tabs, activeTabId = active, sheet = BrowserSheet.Tabs)
+        }
+        persistSession()
+    }
+
+    fun closeAllTabs() {
+        val tab = BrowserTab(isSecret = _ui.value.secretMode)
+        _ui.update {
+            it.copy(tabs = listOf(tab), activeTabId = tab.id, addressText = "", sheet = BrowserSheet.None)
+        }
+        persistSession()
+    }
+
+    fun selectTab(id: String) {
+        val tab = _ui.value.tabs.firstOrNull { it.id == id } ?: return
+        _ui.update {
+            it.copy(
+                activeTabId = id,
+                addressText = tab.url,
+                sheet = BrowserSheet.None,
+                pendingLoadUrl = tab.url.ifBlank { null },
+                webReloadToken = System.currentTimeMillis()
+            )
+        }
+        persistSession()
+    }
+
+    fun toggleSecretMode(enable: Boolean) {
+        if (!enable) {
+            viewModelScope.launch(Dispatchers.IO) { db.history().clearSecret() }
+            val restored = sessionStore.load()
+            val normal = if (restored != null && restored.tabs.isNotEmpty()) {
+                restored.tabs.map {
+                    BrowserTab(id = it.id, title = it.title, url = it.url, groupId = it.groupId)
+                }
+            } else {
+                _ui.value.tabs.filterNot { it.isSecret }.ifEmpty { listOf(BrowserTab()) }
+            }
+            val active = restored?.activeTabId?.takeIf { id -> normal.any { it.id == id } }
+                ?: normal.first().id
+            _ui.update {
+                it.copy(
+                    secretMode = false,
+                    tabs = normal,
+                    activeTabId = active,
+                    addressText = normal.firstOrNull { it.id == active }?.url.orEmpty(),
+                    pendingLoadUrl = normal.firstOrNull { it.id == active }?.url?.takeIf { u -> u.isNotBlank() }
+                )
+            }
+            persistSession()
+        } else {
+            // Normal sekmeleri kaydet, gizli oturuma geç
+            persistSession()
+            val tab = BrowserTab(isSecret = true)
+            _ui.update {
+                it.copy(
+                    secretMode = true,
+                    tabs = listOf(tab),
+                    activeTabId = tab.id,
+                    addressText = "",
+                    pendingLoadUrl = null
+                )
+            }
+        }
+    }
+
+    fun toggleBookmark() {
+        val tab = activeTab() ?: return
+        if (tab.url.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val secret = _ui.value.secretMode
+            if (db.bookmarks().exists(tab.url, secret)) {
+                db.bookmarks().deleteByUrl(tab.url)
+                snack("Yer imi kaldırıldı")
+            } else {
+                db.bookmarks().upsert(
+                    BookmarkEntity(
+                        title = tab.title,
+                        url = tab.url,
+                        secretOnly = secret
+                    )
+                )
+                snack("Yer imi eklendi")
+            }
+        }
+    }
+
+    fun deleteBookmark(item: BookmarkEntity) {
+        viewModelScope.launch(Dispatchers.IO) { db.bookmarks().delete(item) }
+    }
+
+    fun clearHistory() {
+        viewModelScope.launch(Dispatchers.IO) {
+            db.history().clearNormal()
+            snack("Geçmiş temizlendi")
+        }
+    }
+
+    fun openHistoryItem(item: HistoryEntity) = loadUrl(item.url)
+    fun openBookmark(item: BookmarkEntity) = loadUrl(item.url)
+    fun openQuickAccess(item: QuickAccessEntity) = loadUrl(item.url)
+
+    fun pinQuickAccess(item: QuickAccessEntity) {
+        viewModelScope.launch(Dispatchers.IO) {
+            db.quickAccess().update(item.copy(pinned = !item.pinned))
+        }
+    }
+
+    fun setTheme(mode: ThemeMode) = themeRepo.setThemeMode(mode)
+    fun setSearchEngine(engine: SearchEngine) = prefs.setSearchEngine(engine)
+    fun setToolbar(pos: ToolbarPosition) = prefs.setToolbarPosition(pos)
+
+    fun toggleDesktop() {
+        val next = !prefs.desktopMode.value
+        prefs.setDesktopMode(next)
+        patchActive { it.copy(desktopMode = next) }
+        _ui.update { it.copy(webReloadToken = System.currentTimeMillis()) }
+        snack(if (next) "Masaüstü site" else "Mobil site")
+    }
+
+    fun enableReaderMode() {
+        _ui.update { it.copy(pendingJs = ReaderModeScript.EXTRACT) }
+    }
+
+    fun applyReaderExtract(json: String) {
+        viewModelScope.launch {
+            val obj = runCatching { JSONObject(json) }.getOrNull() ?: return@launch
+            val title = obj.optString("title")
+            val text = obj.optString("text")
+            val html = ReaderModeScript.wrapHtml(title, text)
+            val dataUrl = "data:text/html;charset=utf-8," + Uri.encode(html)
+            _ui.update { it.copy(pageTextCache = text, pendingLoadUrl = dataUrl) }
+            patchActive { it.copy(readerMode = true, title = title) }
+        }
+    }
+
+    fun findInPage(query: String) {
+        _ui.update { it.copy(findQuery = query, pendingFind = query, sheet = BrowserSheet.None) }
+    }
+
+    fun sharePage(): Intent? {
+        val tab = activeTab() ?: return null
+        if (tab.url.isBlank()) return null
+        return Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, "${tab.title}\n${tab.url}")
+        }
+    }
+
+    fun translatePage() {
+        val tab = activeTab() ?: return
+        if (!UrlUtils.isHttp(tab.url)) return
+        loadUrl(UrlUtils.translateUrl(tab.url))
+    }
+
+    fun speakPage() {
+        val text = _ui.value.pageTextCache.ifBlank { activeTab()?.title.orEmpty() }
+        if (text.isBlank()) {
+            snack("Önce okuyucu modu veya sayfa metni gerekli")
+            return
+        }
+        if (tts == null) {
+            tts = TextToSpeech(getApplication()) { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    tts?.language = Locale("tr", "TR")
+                    tts?.speak(text.take(3500), TextToSpeech.QUEUE_FLUSH, null, "makay")
+                }
+            }
+        } else {
+            tts?.speak(text.take(3500), TextToSpeech.QUEUE_FLUSH, null, "makay")
+        }
+    }
+
+    fun askAssist(question: String) {
+        val answer = BrowsingAssist.answer(question, _ui.value.pageTextCache)
+        _ui.update { it.copy(assistAnswer = answer, sheet = BrowserSheet.Assist) }
+    }
+
+    fun summarizePage() {
+        enableReaderMode()
+        viewModelScope.launch {
+            kotlinx.coroutines.delay(400)
+            val summary = BrowsingAssist.summarize(
+                activeTab()?.title.orEmpty(),
+                _ui.value.pageTextCache
+            )
+            _ui.update { it.copy(assistAnswer = summary, sheet = BrowserSheet.Assist) }
+        }
+    }
+
+    fun cachePageText(text: String) = _ui.update { it.copy(pageTextCache = text) }
+
+    fun savePageOffline() {
+        val tab = activeTab() ?: return
+        if (tab.url.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val dir = File(getApplication<Application>().filesDir, "saved_pages").also { it.mkdirs() }
+            val file = File(dir, "${UUID.randomUUID()}.html")
+            file.writeText("<!-- ${tab.url} -->\n<html><body><h1>${tab.title}</h1><p>${tab.url}</p><pre>${_ui.value.pageTextCache}</pre></body></html>")
+            db.savedPages().insert(
+                SavedPageEntity(
+                    title = tab.title,
+                    url = tab.url,
+                    htmlPath = file.absolutePath,
+                    secretOnly = _ui.value.secretMode
+                )
+            )
+            snack("Sayfa kaydedildi")
+        }
+    }
+
+    fun createTabGroup(name: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            db.tabGroups().insert(TabGroupEntity(name = name.ifBlank { "Grup" }))
+            snack("Sekme grubu oluşturuldu")
+        }
+    }
+
+    fun assignActiveToGroup(groupId: Long) {
+        patchActive { it.copy(groupId = groupId) }
+        snack("Sekme gruba eklendi")
+    }
+
+    fun startVpn() {
+        val ctx = getApplication<Application>()
+        val prepare = android.net.VpnService.prepare(ctx)
+        if (prepare != null) {
+            snack("VPN izni gerekli — Ayarlardan tekrar deneyin")
+            _pendingVpnConsent = prepare
+            return
+        }
+        ctx.startForegroundService(Intent(ctx, MakayVpnService::class.java))
+        prefs.setVpnEnabled(true)
+        snack("VPN başlatıldı")
+    }
+
+    @Volatile var _pendingVpnConsent: Intent? = null
+
+    fun stopVpn() {
+        val ctx = getApplication<Application>()
+        ctx.startService(Intent(ctx, MakayVpnService::class.java).setAction(MakayVpnService.ACTION_STOP))
+        prefs.setVpnEnabled(false)
+        snack("VPN durduruldu")
+    }
+
+    fun signIn(email: String) {
+        accountRepo.signIn(email)
+        snack("Makay hesabı bağlandı")
+    }
+
+    fun signOut() {
+        accountRepo.signOut()
+        snack("Hesaptan çıkıldı")
+    }
+
+    fun exportBackup() {
+        viewModelScope.launch {
+            val file = accountRepo.exportLocalBackup()
+            snack("Yedek: ${file.name}")
+        }
+    }
+
+    fun reload() = _ui.update { it.copy(webReloadToken = System.currentTimeMillis(), pendingLoadUrl = activeTab()?.url) }
+
+    fun shouldBlockRequest(url: String): Boolean =
+        adBlock.shouldBlock(url, prefs.adBlock.value, prefs.trackerBlock.value)
+
+    private fun injectPageHelpers() {
+        val scripts = buildString {
+            if (prefs.videoAssistant.value || extensions().any { it.id == "adblock" && it.enabled }) {
+                // video
+            }
+            if (prefs.videoAssistant.value) append(VideoAssistantScript.ENABLE)
+            if (prefs.forceDark.value || extensions().any { it.id == "dark" && it.enabled }) {
+                append(ForceDarkScript.ENABLE)
+            }
+        }
+        if (scripts.isNotBlank()) {
+            _ui.update { it.copy(pendingJs = scripts) }
+        }
+    }
+
+    private fun patchActive(block: (BrowserTab) -> BrowserTab) {
+        _ui.update { state ->
+            state.copy(tabs = state.tabs.map { if (it.id == state.activeTabId) block(it) else it })
+        }
+    }
+
+    private fun snack(msg: String) = _ui.update { it.copy(snackbar = msg) }
+
+    private suspend fun bumpQuickAccess(title: String, url: String) {
+        val existing = db.quickAccess().findByUrl(url)
+        if (existing != null) {
+            db.quickAccess().update(
+                existing.copy(
+                    title = title,
+                    visitCount = existing.visitCount + 1,
+                    lastVisit = System.currentTimeMillis()
+                )
+            )
+        } else {
+            db.quickAccess().upsert(QuickAccessEntity(title = title, url = url))
+        }
+    }
+
+    private suspend fun seedQuickAccessIfEmpty() {
+        val list = quickAccess.value
+        if (list.isNotEmpty()) return
+        // Flow may not be ready; check DB
+        withContext(Dispatchers.IO) {
+            val defaults = listOf(
+                "Google" to "https://www.google.com",
+                "YouTube" to "https://www.youtube.com",
+                "Wikipedia" to "https://tr.wikipedia.org",
+                "GitHub" to "https://github.com",
+                "Makay" to "https://github.com/makaydestek"
+            )
+            defaults.forEach { (t, u) ->
+                if (db.quickAccess().findByUrl(u) == null) {
+                    db.quickAccess().upsert(QuickAccessEntity(title = t, url = u, pinned = true))
+                }
+            }
+        }
+    }
+
+    override fun onCleared() {
+        persistSession()
+        tts?.shutdown()
+        super.onCleared()
+    }
+
+}

@@ -1,0 +1,117 @@
+package com.makay.browser.data.db
+
+import androidx.room.Dao
+import androidx.room.Delete
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Update
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface BookmarkDao {
+    @Query("SELECT * FROM bookmarks WHERE secretOnly = :secret ORDER BY createdAt DESC")
+    fun observe(secret: Boolean): Flow<List<BookmarkEntity>>
+
+    @Query("SELECT * FROM bookmarks WHERE (title LIKE '%' || :q || '%' OR url LIKE '%' || :q || '%') AND secretOnly = :secret")
+    fun search(q: String, secret: Boolean): Flow<List<BookmarkEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: BookmarkEntity): Long
+
+    @Delete
+    suspend fun delete(item: BookmarkEntity)
+
+    @Query("DELETE FROM bookmarks WHERE url = :url")
+    suspend fun deleteByUrl(url: String)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM bookmarks WHERE url = :url AND secretOnly = :secret)")
+    suspend fun exists(url: String, secret: Boolean): Boolean
+}
+
+@Dao
+interface HistoryDao {
+    @Query("SELECT * FROM history WHERE secret = 0 AND visitedAt >= :since ORDER BY visitedAt DESC LIMIT :limit")
+    fun observeRecent(since: Long, limit: Int = 500): Flow<List<HistoryEntity>>
+
+    @Query("SELECT * FROM history WHERE secret = 0 AND (title LIKE '%' || :q || '%' OR url LIKE '%' || :q || '%') ORDER BY visitedAt DESC LIMIT 200")
+    fun search(q: String): Flow<List<HistoryEntity>>
+
+    @Insert
+    suspend fun insert(item: HistoryEntity): Long
+
+    @Query("DELETE FROM history WHERE secret = 0")
+    suspend fun clearNormal()
+
+    @Query("DELETE FROM history WHERE secret = 1")
+    suspend fun clearSecret()
+
+    @Query("DELETE FROM history WHERE visitedAt < :before")
+    suspend fun pruneOlderThan(before: Long)
+
+    @Query("DELETE FROM history WHERE visitedAt BETWEEN :from AND :to AND secret = 0")
+    suspend fun deleteRange(from: Long, to: Long)
+}
+
+@Dao
+interface QuickAccessDao {
+    @Query("SELECT * FROM quick_access ORDER BY pinned DESC, visitCount DESC, lastVisit DESC LIMIT 24")
+    fun observe(): Flow<List<QuickAccessEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: QuickAccessEntity): Long
+
+    @Query("SELECT * FROM quick_access WHERE url = :url LIMIT 1")
+    suspend fun findByUrl(url: String): QuickAccessEntity?
+
+    @Update
+    suspend fun update(item: QuickAccessEntity)
+
+    @Delete
+    suspend fun delete(item: QuickAccessEntity)
+}
+
+@Dao
+interface SavedPageDao {
+    @Query("SELECT * FROM saved_pages WHERE secretOnly = :secret ORDER BY savedAt DESC")
+    fun observe(secret: Boolean): Flow<List<SavedPageEntity>>
+
+    @Insert
+    suspend fun insert(item: SavedPageEntity): Long
+
+    @Delete
+    suspend fun delete(item: SavedPageEntity)
+}
+
+@Dao
+interface TabGroupDao {
+    @Query("SELECT * FROM tab_groups ORDER BY createdAt DESC")
+    fun observe(): Flow<List<TabGroupEntity>>
+
+    @Insert
+    suspend fun insert(item: TabGroupEntity): Long
+
+    @Update
+    suspend fun update(item: TabGroupEntity)
+
+    @Delete
+    suspend fun delete(item: TabGroupEntity)
+}
+
+@Dao
+interface DownloadDao {
+    @Query("SELECT * FROM downloads ORDER BY createdAt DESC")
+    fun observe(): Flow<List<DownloadEntity>>
+
+    @Insert
+    suspend fun insert(item: DownloadEntity): Long
+
+    @Update
+    suspend fun update(item: DownloadEntity)
+
+    @Delete
+    suspend fun delete(item: DownloadEntity)
+
+    @Query("DELETE FROM downloads")
+    suspend fun clearAll()
+}

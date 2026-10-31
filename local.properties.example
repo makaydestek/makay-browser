@@ -1,0 +1,6 @@
+sdk.dir=C\:\\Android\\Sdk
+# Release signing (git'e girmez) — keystore/ altina jks koyun
+# RELEASE_STORE_FILE=keystore/makay-browser-release.jks
+# RELEASE_STORE_PASSWORD=
+# RELEASE_KEY_ALIAS=makaybrowser
+# RELEASE_KEY_PASSWORD=

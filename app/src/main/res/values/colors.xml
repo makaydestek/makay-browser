@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="makay_primary">#3F8CFF</color>
+    <color name="makay_teal">#00897B</color>
+    <color name="makay_teal_light">#4ECDC4</color>
+    <color name="splash_bg">#00897B</color>
+</resources>
