@@ -14,6 +14,7 @@ import com.makay.browser.data.BrowserPreferences
 import com.makay.browser.data.SearchEngine
 import com.makay.browser.data.ThemeRepository
 import com.makay.browser.data.ToolbarPosition
+import com.makay.browser.data.TrackingProtection
 import com.makay.browser.data.db.BookmarkEntity
 import com.makay.browser.data.db.BrowserDatabase
 import com.makay.browser.data.db.HistoryEntity
@@ -50,8 +51,12 @@ data class ExtensionItem(
 enum class BrowserSheet {
     None, Tabs, Menu, Bookmarks, History, Downloads, Settings,
     Extensions, Assist, Find, QrInfo, SavedPages, TabGroups, Account, Privacy,
-    Passwords, Vpn, PrivacyPolicy
+    Passwords, Vpn, PrivacyPolicy, SiteInfo
 }
+
+data class PasswordOffer(
+    val credentials: List<SavedCredential>
+)
 
 data class LinkContext(
     val url: String,
@@ -78,7 +83,10 @@ data class BrowserUiState(
     val pendingNav: String? = null,
     val webReloadToken: Long = 0,
     val linkContext: LinkContext? = null,
-    val focusOmniboxToken: Long = 0
+    val focusOmniboxToken: Long = 0,
+    val passwordOffer: PasswordOffer? = null,
+    val scrollY: Int = 0,
+    val pendingScroll: String? = null
 )
 
 class BrowserViewModel(app: Application) : AndroidViewModel(app) {
@@ -284,6 +292,71 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             .onFailure { snack("Dosya açılamadı") }
     }
 
+    fun shareDownload(item: com.makay.browser.data.db.DownloadEntity): Intent? {
+        val id = downloadHelper.parseSystemId(item.status) ?: return null
+        val uri = downloadHelper.openDownload(id) ?: return null
+        return Intent(Intent.ACTION_SEND).apply {
+            type = "*/*"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, item.fileName)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
+
+    fun deleteQuickAccess(item: com.makay.browser.data.db.QuickAccessEntity) {
+        viewModelScope.launch(Dispatchers.IO) {
+            db.quickAccess().delete(item)
+            snack("Hızlı erişimden kaldırıldı")
+        }
+    }
+
+    fun addQuickAccessCurrent() {
+        val tab = activeTab() ?: return
+        if (!UrlUtils.isHttp(tab.url)) {
+            snack("Geçerli sayfa eklenemez")
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            bumpQuickAccess(tab.title.ifBlank { UrlUtils.displayHost(tab.url) }, tab.url)
+            snack("Hızlı erişime eklendi")
+        }
+    }
+
+    fun onScrollY(y: Int) {
+        if (kotlin.math.abs(y - _ui.value.scrollY) > 24) {
+            _ui.update { it.copy(scrollY = y.coerceAtLeast(0)) }
+        }
+    }
+
+    fun scrollToTop() = _ui.update { it.copy(pendingScroll = "top") }
+    fun scrollToBottom() = _ui.update { it.copy(pendingScroll = "bottom") }
+    fun consumePendingScroll() = _ui.update { it.copy(pendingScroll = null) }
+
+    fun dismissPasswordOffer() = _ui.update { it.copy(passwordOffer = null) }
+
+    fun offerPasswordsIfAny() {
+        if (_ui.value.secretMode) return
+        val list = credentialsForActivePage()
+        if (list.isEmpty()) return
+        _ui.update { it.copy(passwordOffer = PasswordOffer(list)) }
+    }
+
+    fun fillPassword(cred: SavedCredential) {
+        val user = cred.username.replace("\\", "\\\\").replace("'", "\\'")
+        val pass = cred.password.replace("\\", "\\\\").replace("'", "\\'")
+        val js = """
+            (function(){
+              var u=document.querySelector('input[type=email],input[type=text],input[name*=user i],input[name*=email i],input[autocomplete=username]');
+              var p=document.querySelector('input[type=password]');
+              if(u){ u.value='$user'; u.dispatchEvent(new Event('input',{bubbles:true})); }
+              if(p){ p.value='$pass'; p.dispatchEvent(new Event('input',{bubbles:true})); }
+              return (u||p) ? 'ok' : 'none';
+            })();
+        """.trimIndent()
+        _ui.update { it.copy(pendingJs = js, passwordOffer = null) }
+        snack("Şifre dolduruldu")
+    }
+
     fun refreshDownloadStatuses() {
         viewModelScope.launch(Dispatchers.IO) {
             downloads.value.forEach { item ->
@@ -472,6 +545,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 bumpQuickAccess(title.ifBlank { UrlUtils.displayHost(url) }, url)
             }
             persistSession()
+            offerPasswordsIfAny()
         }
         injectPageHelpers()
     }
@@ -836,8 +910,13 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     fun reload() = _ui.update { it.copy(webReloadToken = System.currentTimeMillis(), pendingLoadUrl = activeTab()?.url) }
 
-    fun shouldBlockRequest(url: String): Boolean =
-        adBlock.shouldBlock(url, prefs.adBlock.value, prefs.trackerBlock.value)
+    fun shouldBlockRequest(url: String): Boolean {
+        val level = prefs.trackingProtection.value
+        val blockAds = level != TrackingProtection.OFF && prefs.adBlock.value
+        val blockTrackers = (level == TrackingProtection.BALANCED || level == TrackingProtection.STRICT) &&
+            prefs.trackerBlock.value
+        return adBlock.shouldBlock(url, blockAds, blockTrackers)
+    }
 
     private fun injectPageHelpers() {
         val scripts = buildString {

@@ -58,11 +58,14 @@ fun BrowserWebView(
     pendingFind: String?,
     pendingFindNav: String? = null,
     pendingNav: String?,
+    pendingScroll: String? = null,
+    textZoom: Int = 100,
     onConsumeLoad: () -> Unit,
     onConsumeJs: () -> Unit,
     onConsumeFind: () -> Unit,
     onConsumeFindNav: () -> Unit = {},
     onConsumeNav: () -> Unit,
+    onConsumeScroll: () -> Unit = {},
     onWebViewReady: (WebView) -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -131,11 +134,14 @@ fun BrowserWebView(
                 settings.setGeolocationEnabled(true)
                 settings.allowFileAccess = true
                 settings.allowContentAccess = true
+                settings.textZoom = textZoom.coerceIn(50, 200)
                 CookieManager.getInstance().setAcceptCookie(true)
-                CookieManager.getInstance().setAcceptThirdPartyCookies(
-                    this,
-                    !viewModel.prefs.trackerBlock.value
-                )
+                val allow3p = when (viewModel.prefs.trackingProtection.value) {
+                    com.makay.browser.data.TrackingProtection.STRICT -> false
+                    com.makay.browser.data.TrackingProtection.OFF -> true
+                    else -> !viewModel.prefs.trackerBlock.value
+                }
+                CookieManager.getInstance().setAcceptThirdPartyCookies(this, allow3p)
                 applyUa(desktopMode)
 
                 webChromeClient = object : WebChromeClient() {
@@ -327,6 +333,10 @@ fun BrowserWebView(
                     }
                 }
 
+                setOnScrollChangeListener { _, _, scrollY, _, _ ->
+                    viewModel.onScrollY(scrollY)
+                }
+
                 // Samsung tarzı: bağlantıya uzun bas → bağlam menüsü
                 setOnLongClickListener { v ->
                     val hit = (v as? WebView)?.hitTestResult ?: return@setOnLongClickListener false
@@ -363,6 +373,7 @@ fun BrowserWebView(
         update = { view ->
             view.settings.javaScriptEnabled = javascriptEnabled
             view.settings.loadsImagesAutomatically = !viewModel.prefs.dataSaver.value
+            view.settings.textZoom = textZoom.coerceIn(50, 200)
             view.applyUa(desktopMode)
             onWebViewReady(view)
         }
@@ -428,6 +439,19 @@ fun BrowserWebView(
             "clear" -> wv.clearMatches()
         }
         onConsumeFindNav()
+    }
+
+    LaunchedEffect(pendingScroll) {
+        val dest = pendingScroll ?: return@LaunchedEffect
+        val wv = webRef.firstOrNull() ?: return@LaunchedEffect
+        when (dest) {
+            "top" -> wv.evaluateJavascript("window.scrollTo({top:0,behavior:'smooth'})", null)
+            "bottom" -> wv.evaluateJavascript(
+                "window.scrollTo({top:document.body.scrollHeight,behavior:'smooth'})",
+                null
+            )
+        }
+        onConsumeScroll()
     }
 }
 
