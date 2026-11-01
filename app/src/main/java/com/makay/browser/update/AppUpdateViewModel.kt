@@ -42,12 +42,16 @@ class AppUpdateViewModel(application: Application) : AndroidViewModel(applicatio
         launchChecked = true
         viewModelScope.launch {
             _state.update { it.copy(checking = true, error = null) }
-            val result = runCatching {
-                // Uygulama her yeni açıldığında GitHub Releases'i kontrol et.
-                // Otomatik kontrol aralığı yalnızca arka plan/diğer tetikleyicilere uygulanır.
+            // Makay VideoPlayer ile aynı: açılışta force kontrol + kısa ağ retry
+            var update = runCatching {
                 withContext(Dispatchers.IO) { repository.checkForUpdate(force = true) }
+            }.getOrNull()
+            if (update == null) {
+                kotlinx.coroutines.delay(2_000)
+                update = runCatching {
+                    withContext(Dispatchers.IO) { repository.checkForUpdate(force = true) }
+                }.getOrNull()
             }
-            val update = result.getOrNull()
             if (update != null && !postponedThisSession) {
                 runCatching { repository.showUpdateNotification(update) }
                 _state.update {

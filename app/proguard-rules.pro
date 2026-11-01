@@ -16,6 +16,10 @@
 -keep class com.makay.browser.vpn.WireGuardConfig { *; }
 -keep class com.makay.browser.browser.ExtensionItem { *; }
 -keep class com.makay.browser.update.AvailableUpdate { *; }
+-keep class com.makay.browser.browser.SessionStore$SavedSession { *; }
+-keep class com.makay.browser.browser.SessionStore$SavedTab { *; }
+-keepclassmembers class com.makay.browser.browser.SessionStore$SavedSession { <fields>; }
+-keepclassmembers class com.makay.browser.browser.SessionStore$SavedTab { <fields>; }
 
 # Manifest bileşenleri
 -keep class com.makay.browser.MakayBrowserApplication { *; }

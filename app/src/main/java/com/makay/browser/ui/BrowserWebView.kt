@@ -56,10 +56,12 @@ fun BrowserWebView(
     pendingLoadUrl: String?,
     pendingJs: String?,
     pendingFind: String?,
+    pendingFindNav: String? = null,
     pendingNav: String?,
     onConsumeLoad: () -> Unit,
     onConsumeJs: () -> Unit,
     onConsumeFind: () -> Unit,
+    onConsumeFindNav: () -> Unit = {},
     onConsumeNav: () -> Unit,
     onWebViewReady: (WebView) -> Unit = {}
 ) {
@@ -109,7 +111,7 @@ fun BrowserWebView(
     AndroidView(
         modifier = modifier,
         factory = { ctx ->
-            WebView(ctx).apply {
+            val web = WebView(ctx).apply {
                 layoutParams = FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
@@ -325,11 +327,38 @@ fun BrowserWebView(
                     }
                 }
 
+                // Samsung tarzı: bağlantıya uzun bas → bağlam menüsü
+                setOnLongClickListener { v ->
+                    val hit = (v as? WebView)?.hitTestResult ?: return@setOnLongClickListener false
+                    when (hit.type) {
+                        WebView.HitTestResult.SRC_ANCHOR_TYPE,
+                        WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> {
+                            val extra = hit.extra.orEmpty()
+                            if (extra.isNotBlank()) {
+                                viewModel.showLinkContext(
+                                    url = extra,
+                                    isImage = hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
+                                )
+                                true
+                            } else false
+                        }
+                        WebView.HitTestResult.IMAGE_TYPE -> {
+                            val extra = hit.extra.orEmpty()
+                            if (extra.isNotBlank()) {
+                                viewModel.showLinkContext(url = extra, isImage = true)
+                                true
+                            } else false
+                        }
+                        else -> false
+                    }
+                }
+
                 if (url.isNotBlank()) loadUrl(url)
                 webRef.clear()
                 webRef.add(this)
                 onWebViewReady(this)
             }
+            web
         },
         update = { view ->
             view.settings.javaScriptEnabled = javascriptEnabled
@@ -388,6 +417,17 @@ fun BrowserWebView(
         val q = pendingFind ?: return@LaunchedEffect
         webRef.firstOrNull()?.findAllAsync(q)
         onConsumeFind()
+    }
+
+    LaunchedEffect(pendingFindNav) {
+        val nav = pendingFindNav ?: return@LaunchedEffect
+        val wv = webRef.firstOrNull() ?: return@LaunchedEffect
+        when (nav) {
+            "next" -> wv.findNext(true)
+            "prev" -> wv.findNext(false)
+            "clear" -> wv.clearMatches()
+        }
+        onConsumeFindNav()
     }
 }
 

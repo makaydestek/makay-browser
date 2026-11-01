@@ -11,11 +11,12 @@ import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -26,6 +27,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import kotlin.math.abs
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -38,14 +41,35 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Computer
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.Tab
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -65,20 +89,27 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -97,18 +128,16 @@ import com.makay.browser.browser.BrowserViewModel
 import com.makay.browser.browser.DefaultBrowserHelper
 import com.makay.browser.browser.UrlUtils
 import com.makay.browser.data.SearchEngine
-import com.makay.browser.data.ToolbarPosition
 import com.makay.browser.ui.theme.MakayPrimary
 import com.makay.browser.ui.theme.ThemeMode
 import com.makay.browser.update.AppUpdateViewModel
 import com.makay.browser.update.findActivity
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun BrowserApp(viewModel: BrowserViewModel) {
     val ui by viewModel.ui.collectAsState()
     val tab = ui.tabs.firstOrNull { it.id == ui.activeTabId } ?: ui.tabs.first()
-    val toolbarPos by viewModel.prefs.toolbarPosition.collectAsState()
     val jsEnabled by viewModel.prefs.javascript.collectAsState()
     val blockPopups by viewModel.prefs.blockPopups.collectAsState()
     val desktop by viewModel.prefs.desktopMode.collectAsState()
@@ -121,14 +150,16 @@ fun BrowserApp(viewModel: BrowserViewModel) {
     val trackerBlock by viewModel.prefs.trackerBlock.collectAsState()
     val safeBrowsing by viewModel.prefs.safeBrowsing.collectAsState()
     val vpnEnabled by viewModel.prefs.vpnEnabled.collectAsState()
-    val vpnEndpoint by viewModel.prefs.vpnEndpoint.collectAsState()
     val accountEmail by viewModel.prefs.accountEmail.collectAsState()
     val searchEngine by viewModel.prefs.searchEngine.collectAsState()
+    val homePage by viewModel.prefs.homePage.collectAsState()
     val videoAssist by viewModel.prefs.videoAssistant.collectAsState()
     val forceDark by viewModel.prefs.forceDark.collectAsState()
     val dataSaver by viewModel.prefs.dataSaver.collectAsState()
     val tabGroups by viewModel.tabGroups.collectAsState()
     val secretStay by viewModel.prefs.secretStay.collectAsState()
+    val isBookmarked = bookmarks.any { it.url.equals(tab.url, ignoreCase = true) }
+    val omniboxFocus = remember { FocusRequester() }
 
     val snackbar = remember { SnackbarHostState() }
     val context = LocalContext.current
@@ -149,7 +180,6 @@ fun BrowserApp(viewModel: BrowserViewModel) {
     var assistQ by remember { mutableStateOf("") }
     var groupName by remember { mutableStateOf("") }
     var accountInput by remember { mutableStateOf(accountEmail) }
-    var vpnInput by remember { mutableStateOf(vpnEndpoint) }
     var clearCookies by remember { mutableStateOf(true) }
     var clearCache by remember { mutableStateOf(true) }
     var clearHistory by remember { mutableStateOf(false) }
@@ -224,13 +254,22 @@ fun BrowserApp(viewModel: BrowserViewModel) {
         if (ui.sheet == BrowserSheet.Downloads) viewModel.refreshDownloadStatuses()
     }
 
-    BackHandler {
+    LaunchedEffect(ui.focusOmniboxToken) {
+        if (ui.focusOmniboxToken != 0L) {
+            runCatching { omniboxFocus.requestFocus() }
+        }
+    }
+
+    fun handleBackLikeSamsung() {
         when {
             ui.sheet != BrowserSheet.None -> viewModel.closeSheet()
-            webRef?.canGoBack() == true -> viewModel.navBack()
+            ui.findBarVisible -> viewModel.closeFindBar()
+            webRef?.canGoBack() == true || tab.canGoBack -> viewModel.navBack()
             else -> (context as? android.app.Activity)?.moveTaskToBack(true)
         }
     }
+
+    BackHandler { handleBackLikeSamsung() }
 
     Box(
         Modifier
@@ -240,56 +279,119 @@ fun BrowserApp(viewModel: BrowserViewModel) {
             .navigationBarsPadding()
     ) {
         Column(Modifier.fillMaxSize()) {
-            if (toolbarPos == ToolbarPosition.TOP) {
-                BrowserChrome(
-                    uiAddress = ui.addressText,
-                    secret = ui.secretMode,
-                    tabCount = ui.tabs.size,
-                    canBack = tab.canGoBack,
-                    canForward = tab.canGoForward,
-                    loading = tab.isLoading,
-                    progress = tab.progress,
-                    onAddress = viewModel::updateAddress,
-                    onSubmit = viewModel::submitAddress,
-                    onBack = viewModel::navBack,
-                    onForward = viewModel::navForward,
-                    onReload = viewModel::navReload,
-                    onHome = { viewModel.newTab("") },
-                    onTabs = { viewModel.openSheet(BrowserSheet.Tabs) },
-                    onMenu = { viewModel.openSheet(BrowserSheet.Menu) }
+            // Samsung Internet: üst adres çubuğu
+            TopAddressBar(
+                pageUrl = tab.url,
+                uiAddress = ui.addressText,
+                secret = ui.secretMode,
+                loading = tab.isLoading,
+                progress = tab.progress,
+                isSecure = tab.url.startsWith("https://", true),
+                isBookmarked = isBookmarked,
+                adsBlocked = ui.adsBlocked,
+                trackersBlocked = ui.trackersBlocked,
+                focusRequester = omniboxFocus,
+                onAddress = viewModel::updateAddress,
+                onSubmit = viewModel::submitAddress,
+                onReload = viewModel::navReload,
+                onToggleBookmark = viewModel::toggleBookmark,
+                onOpenPrivacy = { viewModel.openSheet(BrowserSheet.Privacy) }
+            )
+
+            if (ui.findBarVisible) {
+                FindBar(
+                    query = findText.ifBlank { ui.findQuery },
+                    onQuery = {
+                        findText = it
+                        viewModel.findInPage(it)
+                    },
+                    onNext = viewModel::findNext,
+                    onPrev = viewModel::findPrevious,
+                    onClose = {
+                        findText = ""
+                        viewModel.closeFindBar()
+                    }
                 )
             }
 
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                if (tab.url.isBlank()) {
-                    QuickAccessHome(
-                        items = quickAccess,
-                        secret = ui.secretMode,
-                        ads = ui.adsBlocked,
-                        trackers = ui.trackersBlocked,
-                        onOpen = viewModel::openQuickAccess,
-                        onSearch = viewModel::submitAddress
-                    )
-                } else {
-                    BrowserWebView(
-                        modifier = Modifier.fillMaxSize(),
-                        viewModel = viewModel,
-                        tabId = tab.id,
-                        url = tab.url,
-                        desktopMode = desktop || tab.desktopMode,
-                        javascriptEnabled = jsEnabled,
-                        blockPopups = blockPopups,
-                        reloadToken = ui.webReloadToken,
-                        pendingLoadUrl = ui.pendingLoadUrl,
-                        pendingJs = ui.pendingJs,
-                        pendingFind = ui.pendingFind,
-                        pendingNav = ui.pendingNav,
-                        onConsumeLoad = viewModel::consumePendingLoad,
-                        onConsumeJs = viewModel::consumePendingJs,
-                        onConsumeFind = viewModel::consumePendingFind,
-                        onConsumeNav = viewModel::consumePendingNav,
-                        onWebViewReady = { webRef = it }
-                    )
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                // Samsung: sol/sağ kenardan çek-bırak = Geri (geçmiş yoksa uygulamayı arka plana al)
+                val edgePx = with(LocalDensity.current) { 28.dp.toPx() }
+                var edgeDrag by remember { mutableFloatStateOf(0f) }
+                var fromLeft by remember { mutableStateOf(false) }
+                var fromRight by remember { mutableStateOf(false) }
+                val contentWidth = constraints.maxWidth.toFloat()
+
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .pointerInput(contentWidth, tab.canGoBack, ui.sheet, ui.findBarVisible) {
+                            detectHorizontalDragGestures(
+                                onDragStart = { offset ->
+                                    fromLeft = offset.x <= edgePx
+                                    fromRight = offset.x >= contentWidth - edgePx
+                                    edgeDrag = 0f
+                                },
+                                onHorizontalDrag = { _, amount ->
+                                    if (fromLeft || fromRight) edgeDrag += amount
+                                },
+                                onDragEnd = {
+                                    val enough = abs(edgeDrag) > 72f
+                                    val backGesture =
+                                        (fromLeft && edgeDrag > 72f) ||
+                                            (fromRight && edgeDrag < -72f) ||
+                                            ((fromLeft || fromRight) && enough)
+                                    if (backGesture) handleBackLikeSamsung()
+                                    fromLeft = false
+                                    fromRight = false
+                                    edgeDrag = 0f
+                                },
+                                onDragCancel = {
+                                    fromLeft = false
+                                    fromRight = false
+                                    edgeDrag = 0f
+                                }
+                            )
+                        }
+                ) {
+                    if (tab.url.isBlank()) {
+                        QuickAccessHome(
+                            items = quickAccess,
+                            secret = ui.secretMode,
+                            ads = ui.adsBlocked,
+                            trackers = ui.trackersBlocked,
+                            onOpen = viewModel::openQuickAccess,
+                            onSearch = viewModel::submitAddress
+                        )
+                    } else {
+                        PullToRefreshBox(
+                            isRefreshing = tab.isLoading,
+                            onRefresh = viewModel::navReload,
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            BrowserWebView(
+                                modifier = Modifier.fillMaxSize(),
+                                viewModel = viewModel,
+                                tabId = tab.id,
+                                url = tab.url,
+                                desktopMode = desktop || tab.desktopMode,
+                                javascriptEnabled = jsEnabled,
+                                blockPopups = blockPopups,
+                                reloadToken = ui.webReloadToken,
+                                pendingLoadUrl = ui.pendingLoadUrl,
+                                pendingJs = ui.pendingJs,
+                                pendingFind = ui.pendingFind,
+                                pendingFindNav = ui.pendingFindNav,
+                                pendingNav = ui.pendingNav,
+                                onConsumeLoad = viewModel::consumePendingLoad,
+                                onConsumeJs = viewModel::consumePendingJs,
+                                onConsumeFind = viewModel::consumePendingFind,
+                                onConsumeFindNav = viewModel::consumePendingFindNav,
+                                onConsumeNav = viewModel::consumePendingNav,
+                                onWebViewReady = { webRef = it }
+                            )
+                        }
+                    }
                 }
 
                 SnackbarHost(
@@ -298,25 +400,23 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                 )
             }
 
-            if (toolbarPos == ToolbarPosition.BOTTOM) {
-                BrowserChrome(
-                    uiAddress = ui.addressText,
-                    secret = ui.secretMode,
-                    tabCount = ui.tabs.size,
-                    canBack = tab.canGoBack,
-                    canForward = tab.canGoForward,
-                    loading = tab.isLoading,
-                    progress = tab.progress,
-                    onAddress = viewModel::updateAddress,
-                    onSubmit = viewModel::submitAddress,
-                    onBack = viewModel::navBack,
-                    onForward = viewModel::navForward,
-                    onReload = viewModel::navReload,
-                    onHome = { viewModel.newTab("") },
-                    onTabs = { viewModel.openSheet(BrowserSheet.Tabs) },
-                    onMenu = { viewModel.openSheet(BrowserSheet.Menu) }
-                )
-            }
+            // Samsung Internet: alt gezinme çubuğu
+            BottomNavBar(
+                secret = ui.secretMode,
+                tabCount = ui.tabs.size,
+                canBack = tab.canGoBack,
+                canForward = tab.canGoForward,
+                onBack = viewModel::navBack,
+                onForward = viewModel::navForward,
+                onHome = viewModel::goHome,
+                onHomeLong = viewModel::focusOmnibox,
+                onBookmarks = { viewModel.openSheet(BrowserSheet.Bookmarks) },
+                onTabs = { viewModel.openSheet(BrowserSheet.Tabs) },
+                onTabsLong = { viewModel.newTab(homePage) },
+                onMenu = { viewModel.openSheet(BrowserSheet.Menu) },
+                onMenuLong = { viewModel.openSheet(BrowserSheet.Settings) },
+                onSwipeTabs = viewModel::selectAdjacentTab
+            )
         }
 
         if (ui.sheet != BrowserSheet.None) {
@@ -334,12 +434,16 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                             "extensions" -> viewModel.openSheet(BrowserSheet.Extensions)
                             "settings" -> viewModel.openSheet(BrowserSheet.Settings)
                             "assist" -> viewModel.openSheet(BrowserSheet.Assist)
-                            "find" -> viewModel.openSheet(BrowserSheet.Find)
+                            "find" -> {
+                                findText = ui.findQuery
+                                viewModel.openFindBar()
+                            }
                             "saved" -> viewModel.openSheet(BrowserSheet.SavedPages)
                             "groups" -> viewModel.openSheet(BrowserSheet.TabGroups)
                             "account" -> viewModel.openSheet(BrowserSheet.Account)
                             "privacy" -> viewModel.openSheet(BrowserSheet.Privacy)
                             "share" -> viewModel.sharePage()?.let { i -> context.startActivity(Intent.createChooser(i, "Paylaş")) }
+                            "copy" -> viewModel.copyCurrentLink()
                             "bookmark" -> viewModel.toggleBookmark()
                             "reader" -> viewModel.enableReaderMode()
                             "translate" -> viewModel.translatePage()
@@ -397,8 +501,17 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                         }
                     }
                     BrowserSheet.Settings -> SettingsSheet(
-                        themeMode, searchEngine, toolbarPos, adBlock, trackerBlock, safeBrowsing,
-                        videoAssist, forceDark, dataSaver, vpnEnabled, vpnInput, accountEmail,
+                        themeMode = themeMode,
+                        searchEngine = searchEngine,
+                        homePage = homePage,
+                        adBlock = adBlock,
+                        trackerBlock = trackerBlock,
+                        safeBrowsing = safeBrowsing,
+                        videoAssist = videoAssist,
+                        forceDark = forceDark,
+                        dataSaver = dataSaver,
+                        vpnEnabled = vpnEnabled,
+                        accountEmail = accountEmail,
                         updateChecking = updateState?.checking == true,
                         updateDownloading = updateState?.downloading == true,
                         updateMessage = updateState?.statusMessage ?: updateState?.error,
@@ -406,18 +519,17 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                         isDefaultBrowser = isDefault,
                         onTheme = viewModel::setTheme,
                         onEngine = viewModel::setSearchEngine,
-                        onToolbar = viewModel::setToolbar,
+                        onHomePage = viewModel::setHomePage,
+                        onGoHome = {
+                            viewModel.goHome()
+                            viewModel.closeSheet()
+                        },
                         onAd = { viewModel.prefs.setAdBlock(it) },
                         onTracker = { viewModel.prefs.setTrackerBlock(it) },
                         onSafe = { viewModel.prefs.setSafeBrowsing(it) },
                         onVideo = { viewModel.prefs.setVideoAssistant(it) },
                         onDark = { viewModel.prefs.setForceDark(it) },
                         onData = { viewModel.prefs.setDataSaver(it) },
-                        onVpnEndpoint = {
-                            vpnInput = it
-                            viewModel.prefs.setVpnEndpoint(it)
-                        },
-                        onVpnToggle = { on -> if (on) viewModel.startVpn() else viewModel.stopVpn() },
                         onOpenAccount = { viewModel.openSheet(BrowserSheet.Account) },
                         onOpenExt = { viewModel.openSheet(BrowserSheet.Extensions) },
                         onOpenPrivacy = { viewModel.openSheet(BrowserSheet.Privacy) },
@@ -640,77 +752,336 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                 }
             )
         }
+
+        ui.linkContext?.let { ctx ->
+            AlertDialog(
+                onDismissRequest = viewModel::dismissLinkContext,
+                title = { Text(if (ctx.isImage) "Görsel / bağlantı" else "Bağlantı") },
+                text = {
+                    Text(
+                        ctx.url,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        fontSize = 13.sp
+                    )
+                },
+                confirmButton = {},
+                dismissButton = {
+                    Column {
+                        TextButton(onClick = {
+                            viewModel.loadUrl(ctx.url)
+                            viewModel.dismissLinkContext()
+                        }) { Text("Aç") }
+                        TextButton(onClick = {
+                            viewModel.newTab(ctx.url)
+                            viewModel.dismissLinkContext()
+                        }) { Text("Yeni sekmede aç") }
+                        TextButton(onClick = {
+                            viewModel.copyText(ctx.url)
+                            viewModel.dismissLinkContext()
+                        }) { Text("Bağlantıyı kopyala") }
+                        TextButton(onClick = {
+                            viewModel.shareUrl(ctx.url)?.let {
+                                context.startActivity(Intent.createChooser(it, "Paylaş"))
+                            }
+                            viewModel.dismissLinkContext()
+                        }) { Text("Paylaş") }
+                        if (ctx.isImage || ctx.url.contains('.', ignoreCase = true)) {
+                            TextButton(onClick = {
+                                viewModel.downloadUrl(ctx.url)
+                                viewModel.dismissLinkContext()
+                            }) { Text("İndir") }
+                        }
+                        TextButton(onClick = viewModel::dismissLinkContext) { Text("İptal") }
+                    }
+                }
+            )
+        }
     }
 }
 
 @Composable
-private fun BrowserChrome(
+private fun FindBar(
+    query: String,
+    onQuery: (String) -> Unit,
+    onNext: () -> Unit,
+    onPrev: () -> Unit,
+    onClose: () -> Unit
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = onQuery,
+            modifier = Modifier.weight(1f),
+            singleLine = true,
+            placeholder = { Text("Sayfada ara") },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { onQuery(query) })
+        )
+        IconButton(onClick = onPrev) {
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Önceki")
+        }
+        IconButton(onClick = onNext) {
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Sonraki")
+        }
+        IconButton(onClick = onClose) {
+            Icon(Icons.Default.Close, contentDescription = "Kapat")
+        }
+    }
+}
+
+@Composable
+private fun TopAddressBar(
+    pageUrl: String,
     uiAddress: String,
+    secret: Boolean,
+    loading: Boolean,
+    progress: Int,
+    isSecure: Boolean,
+    isBookmarked: Boolean,
+    adsBlocked: Long,
+    trackersBlocked: Long,
+    focusRequester: FocusRequester,
+    onAddress: (String) -> Unit,
+    onSubmit: (String) -> Unit,
+    onReload: () -> Unit,
+    onToggleBookmark: () -> Unit,
+    onOpenPrivacy: () -> Unit
+) {
+    // Samsung: ★ 🔒 google.com  ↻ + koruma rozeti
+    var editing by remember { mutableStateOf(false) }
+    val displayValue = when {
+        editing -> uiAddress
+        pageUrl.isBlank() -> uiAddress
+        else -> UrlUtils.displayForOmnibox(pageUrl).ifBlank { uiAddress }
+    }
+    val barBg = if (secret) Color(0xFF2C1A3A) else MaterialTheme.colorScheme.surface
+    val accent = if (secret) Color(0xFFBF5AF2) else MakayPrimary
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(barBg)
+    ) {
+        if (loading) {
+            LinearProgressIndicator(
+                progress = { (progress.coerceIn(0, 100)) / 100f },
+                modifier = Modifier.fillMaxWidth().height(2.dp),
+                color = accent,
+                trackColor = Color.Transparent
+            )
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 6.dp)
+        ) {
+            OutlinedTextField(
+                value = displayValue,
+                onValueChange = {
+                    editing = true
+                    onAddress(it)
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 46.dp)
+                    .focusRequester(focusRequester)
+                    .onFocusChanged { focus ->
+                        if (focus.isFocused) {
+                            if (!editing) {
+                                editing = true
+                                onAddress(pageUrl.ifBlank { uiAddress })
+                            }
+                        } else {
+                            editing = false
+                        }
+                    },
+                singleLine = true,
+                shape = RoundedCornerShape(24.dp),
+                placeholder = {
+                    Text(if (secret) "Gizli — ara veya URL" else "Ara veya URL gir")
+                },
+                leadingIcon = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(start = 2.dp)
+                    ) {
+                        IconButton(
+                            onClick = onToggleBookmark,
+                            enabled = pageUrl.isNotBlank(),
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                if (isBookmarked) Icons.Default.Star else Icons.Default.StarBorder,
+                                contentDescription = "Yer imi",
+                                tint = if (isBookmarked) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Icon(
+                            when {
+                                secret -> Icons.Default.Shield
+                                isSecure -> Icons.Default.Lock
+                                else -> Icons.Default.Search
+                            },
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                },
+                trailingIcon = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (adsBlocked + trackersBlocked > 0 && !editing) {
+                            IconButton(onClick = onOpenPrivacy, modifier = Modifier.size(36.dp)) {
+                                Icon(
+                                    Icons.Default.Shield,
+                                    contentDescription = "Gizlilik: ${adsBlocked + trackersBlocked}",
+                                    tint = MakayPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        IconButton(onClick = {
+                            if (editing) onAddress("") else onReload()
+                        }) {
+                            Icon(
+                                if (editing) Icons.Default.Close else Icons.Default.Refresh,
+                                contentDescription = if (editing) "Temizle" else "Yenile",
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                keyboardActions = KeyboardActions(
+                    onGo = {
+                        onSubmit(if (editing) uiAddress else displayValue)
+                        editing = false
+                    },
+                    onSearch = {
+                        onSubmit(if (editing) uiAddress else displayValue)
+                        editing = false
+                    },
+                    onDone = {
+                        onSubmit(if (editing) uiAddress else displayValue)
+                        editing = false
+                    }
+                ),
+                textStyle = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                    focusedBorderColor = Color.Transparent,
+                    unfocusedBorderColor = Color.Transparent
+                )
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun BottomNavBar(
     secret: Boolean,
     tabCount: Int,
     canBack: Boolean,
     canForward: Boolean,
-    loading: Boolean,
-    progress: Int,
-    onAddress: (String) -> Unit,
-    onSubmit: (String) -> Unit,
     onBack: () -> Unit,
     onForward: () -> Unit,
-    onReload: () -> Unit,
     onHome: () -> Unit,
+    onHomeLong: () -> Unit,
+    onBookmarks: () -> Unit,
     onTabs: () -> Unit,
-    onMenu: () -> Unit
+    onTabsLong: () -> Unit,
+    onMenu: () -> Unit,
+    onMenuLong: () -> Unit,
+    onSwipeTabs: (Int) -> Unit
 ) {
-    Column(
+    // Samsung pratik kısayollar: uzun basma + yatay kaydırma ile sekme geçişi
+    val accent = if (secret) Color(0xFFBF5AF2) else MaterialTheme.colorScheme.onSurface
+    val barBg = if (secret) Color(0xFF2C1A3A) else MaterialTheme.colorScheme.surface
+    var dragAcc by remember { mutableFloatStateOf(0f) }
+    Row(
         Modifier
             .fillMaxWidth()
-            .background(if (secret) Color(0xFF2C1A3A) else MaterialTheme.colorScheme.surface)
-            .padding(horizontal = 8.dp, vertical = 6.dp)
-    ) {
-        if (loading) {
-            LinearProgressIndicator(
-                progress = { progress / 100f },
-                modifier = Modifier.fillMaxWidth().height(2.dp),
-                color = MakayPrimary
-            )
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack, enabled = canBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, null)
-            }
-            IconButton(onClick = onForward, enabled = canForward) {
-                Icon(Icons.AutoMirrored.Filled.ArrowForward, null)
-            }
-            OutlinedTextField(
-                value = uiAddress,
-                onValueChange = onAddress,
-                modifier = Modifier.weight(1f).height(52.dp),
-                singleLine = true,
-                shape = RoundedCornerShape(24.dp),
-                placeholder = { Text("Ara veya adres") },
-                leadingIcon = {
-                    Icon(
-                        if (secret) Icons.Default.Shield else Icons.Default.Search,
-                        null,
-                        tint = if (secret) Color(0xFFBF5AF2) else MakayPrimary
-                    )
-                },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                keyboardActions = KeyboardActions(onGo = { onSubmit(uiAddress) }),
-                textStyle = MaterialTheme.typography.bodyMedium
-            )
-            IconButton(onClick = onReload) { Icon(Icons.Default.Refresh, null) }
-            IconButton(onClick = onHome) { Icon(Icons.Default.Home, null) }
-            Box(Modifier.clickable(onClick = onTabs).padding(8.dp)) {
-                Icon(Icons.Default.Tab, null)
-                Text(
-                    "$tabCount",
-                    Modifier.align(Alignment.Center),
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold
+            .background(barBg)
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragEnd = {
+                        when {
+                            dragAcc > 80f -> onSwipeTabs(-1)
+                            dragAcc < -80f -> onSwipeTabs(1)
+                        }
+                        dragAcc = 0f
+                    },
+                    onHorizontalDrag = { _, amount -> dragAcc += amount }
                 )
             }
-            IconButton(onClick = onMenu) { Icon(Icons.Default.MoreVert, null) }
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconButton(onClick = onBack, enabled = canBack) {
+            Icon(
+                Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = "Geri",
+                tint = if (canBack) accent else accent.copy(alpha = 0.35f)
+            )
+        }
+        IconButton(onClick = onForward, enabled = canForward) {
+            Icon(
+                Icons.AutoMirrored.Filled.ArrowForward,
+                contentDescription = "İleri",
+                tint = if (canForward) accent else accent.copy(alpha = 0.35f)
+            )
+        }
+        Box(
+            Modifier
+                .size(48.dp)
+                .combinedClickable(onClick = onHome, onLongClick = onHomeLong),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Default.Home, contentDescription = "Ana sayfa (uzun bas: ara)", tint = accent)
+        }
+        IconButton(onClick = onBookmarks) {
+            Icon(Icons.Default.Bookmarks, contentDescription = "Yer imleri", tint = accent)
+        }
+        Box(
+            Modifier
+                .size(48.dp)
+                .combinedClickable(onClick = onTabs, onLongClick = onTabsLong),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                Modifier
+                    .size(20.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(accent.copy(alpha = 0.12f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    if (tabCount > 99) "99+" else "$tabCount",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = accent
+                )
+            }
+        }
+        Box(
+            Modifier
+                .size(48.dp)
+                .combinedClickable(onClick = onMenu, onLongClick = onMenuLong),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Default.MoreVert, contentDescription = "Menü (uzun bas: ayarlar)", tint = accent)
         }
     }
 }
@@ -726,60 +1097,101 @@ private fun QuickAccessHome(
 ) {
     var q by remember { mutableStateOf("") }
     Column(
-        Modifier.fillMaxSize().padding(20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+        Modifier
+            .fillMaxSize()
+            .padding(horizontal = 20.dp)
     ) {
-        Spacer(Modifier.height(36.dp))
-        AppBrandLogo(size = 88.dp, corner = 20.dp)
-        Spacer(Modifier.height(14.dp))
-        Text(
-            "Makay Browser",
-            fontSize = 26.sp,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onBackground
-        )
-        Text(
-            if (secret) "Gizli mod" else "Hızlı, güvenli web tarama",
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(28.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            AppBrandLogo(size = 40.dp, corner = 10.dp)
+            Spacer(Modifier.width(10.dp))
+            Column {
+                Text(
+                    if (secret) "Gizli mod" else "Makay Browser",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp
+                )
+                Text(
+                    "Adres yazın veya arayın",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        Spacer(Modifier.height(20.dp))
         OutlinedTextField(
             value = q,
             onValueChange = { q = it },
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(28.dp),
-            placeholder = { Text("Web’de ara") },
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { onSearch(q) }),
-            singleLine = true
+            placeholder = { Text("Adres veya ara (ör. google.com)") },
+            leadingIcon = { Icon(Icons.Default.Language, null, tint = MakayPrimary) },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+            keyboardActions = KeyboardActions(
+                onGo = { if (q.isNotBlank()) onSearch(q) },
+                onSearch = { if (q.isNotBlank()) onSearch(q) },
+                onDone = { if (q.isNotBlank()) onSearch(q) }
+            ),
+            singleLine = true,
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = MaterialTheme.colorScheme.surface,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surface
+            )
         )
-        Spacer(Modifier.height(12.dp))
-        Text("Gizlilik: $ads reklam · $trackers izleyici engellendi", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(16.dp))
+        Card(
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+            )
+        ) {
+            Column(Modifier.padding(14.dp)) {
+                Text("Gizlilik raporu", fontWeight = FontWeight.SemiBold)
+                Text(
+                    "$ads reklam · $trackers izleyici engellendi",
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
         Spacer(Modifier.height(20.dp))
+        Text("Hızlı erişim", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+        Spacer(Modifier.height(10.dp))
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(96.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            contentPadding = PaddingValues(8.dp)
+            columns = GridCells.Fixed(4),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth()
         ) {
             items(items, key = { it.id }) { item ->
                 Column(
                     Modifier
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .clickable { onOpen(item) }
-                        .padding(8.dp),
+                        .padding(6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Box(
                         Modifier
-                            .size(52.dp)
-                            .clip(CircleShape)
-                            .background(MakayPrimary.copy(alpha = 0.15f)),
+                            .size(56.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(MakayPrimary.copy(alpha = 0.18f)),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(item.title.take(1).uppercase(), fontWeight = FontWeight.Bold, color = MakayPrimary)
+                        Text(
+                            UrlUtils.faviconLetter(item.title, item.url),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 20.sp,
+                            color = MakayPrimary
+                        )
                     }
-                    Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        item.title,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        fontSize = 11.sp
+                    )
                 }
             }
         }
@@ -793,85 +1205,156 @@ private fun TabsSheet(
     activeId: String,
     secret: Boolean
 ) {
-    Column(Modifier.padding(16.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(if (secret) "Gizli sekmeler" else "Sekmeler", fontWeight = FontWeight.Bold, fontSize = 20.sp)
-            Row {
-                IconButton(onClick = { vm.newTab() }) { Icon(Icons.Default.Add, null) }
+    Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                if (secret) "Gizli sekmeler" else "Sekmeler",
+                fontWeight = FontWeight.Bold,
+                fontSize = 20.sp
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = vm::closeAllTabs) { Text("Tümünü kapat") }
-            }
-        }
-        LazyColumn {
-            items(tabs, key = { it.id }) { t ->
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (t.id == activeId) MakayPrimary.copy(0.15f) else Color.Transparent)
-                        .clickable { vm.selectTab(t.id) }
-                        .padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
-                        Text(UrlUtils.displayHost(t.url).ifBlank { "Yeni sekme" }, maxLines = 1, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    IconButton(onClick = { vm.closeTab(t.id) }) { Icon(Icons.Default.Close, null) }
+                IconButton(onClick = { vm.newTab() }) {
+                    Icon(Icons.Default.Add, contentDescription = "Yeni sekme")
                 }
             }
         }
+        Spacer(Modifier.height(8.dp))
+        // Samsung tarzı 2 sütun ızgara
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(2),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 480.dp)
+        ) {
+            items(tabs, key = { it.id }) { t ->
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(120.dp)
+                        .clickable { vm.selectTab(t.id) },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (t.id == activeId) {
+                            MakayPrimary.copy(alpha = 0.16f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                        }
+                    )
+                ) {
+                    Column(Modifier.padding(10.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                UrlUtils.faviconLetter(t.title, t.url),
+                                fontWeight = FontWeight.Bold,
+                                color = MakayPrimary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = "Kapat",
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .clickable { vm.closeTab(t.id) }
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            t.title.ifBlank { "Yeni sekme" },
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp
+                        )
+                        Text(
+                            UrlUtils.displayHost(t.url).ifBlank { "boş sayfa" },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
         TextButton(onClick = {
-            if (secret) vm.toggleSecretMode(false) else vm.toggleSecretMode(true)
+            if (secret) vm.toggleSecretMode(false) else {
+                // PIN/biyometrik BrowserApp MenuSheet üzerinden; burada doğrudan açmayı dene
+                vm.toggleSecretMode(true)
+            }
         }) { Text(if (secret) "Gizli modu kapat" else "Gizli moda geç") }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MenuSheet(vm: BrowserViewModel, onAction: (String) -> Unit) {
-    val order = vm.prefs.menuOrder.collectAsState().value.split(',')
-    val labels = mapOf(
-        "bookmarks" to "Yer imleri",
-        "history" to "Geçmiş",
-        "downloads" to "İndirmeler",
-        "extensions" to "Eklentiler",
-        "reader" to "Okuyucu",
-        "find" to "Sayfada ara",
-        "share" to "Paylaş",
-        "desktop" to "Masaüstü site",
-        "secret" to "Gizli mod",
-        "settings" to "Ayarlar",
-        "assist" to "Asistan",
-        "translate" to "Çevir",
-        "speak" to "Sesli oku",
-        "save" to "Sayfayı kaydet",
-        "groups" to "Sekme grupları",
-        "account" to "Hesap",
-        "privacy" to "Gizlilik",
-        "qr" to "QR",
-        "bookmark" to "Yer imi ekle",
-        "video" to "Video PiP",
-        "passwords" to "Şifreler",
-        "vpn" to "WireGuard VPN",
-        "privacy_policy" to "Gizlilik politikası"
+    // Samsung Internet Araçlar menüsü: 4 sütun ikon ızgarası
+    val tools = listOf(
+        Triple("bookmarks", "Yer imleri", Icons.Default.Bookmark),
+        Triple("history", "Geçmiş", Icons.Default.History),
+        Triple("downloads", "İndirmeler", Icons.Default.Download),
+        Triple("secret", "Gizli mod", Icons.Default.VisibilityOff),
+        Triple("bookmark", "Yer imi ekle", Icons.Default.Add),
+        Triple("share", "Paylaş", Icons.Default.Share),
+        Triple("copy", "Kopyala", Icons.Default.ContentCopy),
+        Triple("desktop", "Masaüstü site", Icons.Default.Computer),
+        Triple("reader", "Okuyucu", Icons.AutoMirrored.Filled.MenuBook),
+        Triple("find", "Sayfada ara", Icons.Default.Search),
+        Triple("translate", "Çevir", Icons.Default.Translate),
+        Triple("video", "Video PiP", Icons.Default.PlayCircle),
+        Triple("qr", "QR kod", Icons.Default.QrCodeScanner),
+        Triple("passwords", "Şifreler", Icons.Default.Lock),
+        Triple("extensions", "Eklentiler", Icons.Default.Language),
+        Triple("settings", "Ayarlar", Icons.Default.Settings)
     )
-    Column(Modifier.padding(16.dp)) {
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
         Text("Araçlar", fontWeight = FontWeight.Bold, fontSize = 20.sp)
-        Spacer(Modifier.height(8.dp))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            (order + listOf(
-                "bookmark", "translate", "speak", "save", "groups", "account", "privacy",
-                "qr", "video", "passwords", "vpn", "privacy_policy"
-            ))
-                .distinct()
-                .forEach { key ->
-                    FilterChip(
-                        selected = false,
-                        onClick = { onAction(key) },
-                        label = { Text(labels[key] ?: key) }
-                    )
+        Spacer(Modifier.height(12.dp))
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(4),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp)
+        ) {
+            items(tools.size) { i ->
+                val (key, label, icon) = tools[i]
+                Column(
+                    Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { onAction(key) }
+                        .padding(8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Box(
+                        Modifier
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(icon, contentDescription = label, tint = MakayPrimary)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(label, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
+            }
         }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "Diğer seçenekler Ayarlar içinde",
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
@@ -1019,12 +1502,43 @@ private fun VpnSheet(vm: BrowserViewModel) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SettingsSectionTitle(text: String) {
+    Text(
+        text,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 13.sp,
+        color = MakayPrimary,
+        modifier = Modifier.padding(top = 16.dp, bottom = 6.dp)
+    )
+}
+
+@Composable
+private fun SettingsNavRow(
+    title: String,
+    subtitle: String? = null,
+    onClick: () -> Unit
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 12.dp, horizontal = 4.dp)
+    ) {
+        Text(title, fontWeight = FontWeight.Medium, fontSize = 16.sp)
+        if (!subtitle.isNullOrBlank()) {
+            Text(subtitle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+}
+
 @Composable
 private fun SettingsSheet(
     themeMode: ThemeMode,
     searchEngine: SearchEngine,
-    toolbarPos: ToolbarPosition,
+    homePage: String,
     adBlock: Boolean,
     trackerBlock: Boolean,
     safeBrowsing: Boolean,
@@ -1032,7 +1546,6 @@ private fun SettingsSheet(
     forceDark: Boolean,
     dataSaver: Boolean,
     vpnEnabled: Boolean,
-    vpnInput: String,
     accountEmail: String,
     updateChecking: Boolean,
     updateDownloading: Boolean,
@@ -1041,15 +1554,14 @@ private fun SettingsSheet(
     isDefaultBrowser: Boolean,
     onTheme: (ThemeMode) -> Unit,
     onEngine: (SearchEngine) -> Unit,
-    onToolbar: (ToolbarPosition) -> Unit,
+    onHomePage: (String) -> Unit,
+    onGoHome: () -> Unit,
     onAd: (Boolean) -> Unit,
     onTracker: (Boolean) -> Unit,
     onSafe: (Boolean) -> Unit,
     onVideo: (Boolean) -> Unit,
     onDark: (Boolean) -> Unit,
     onData: (Boolean) -> Unit,
-    onVpnEndpoint: (String) -> Unit,
-    onVpnToggle: (Boolean) -> Unit,
     onOpenAccount: () -> Unit,
     onOpenExt: () -> Unit,
     onOpenPrivacy: () -> Unit,
@@ -1065,77 +1577,174 @@ private fun SettingsSheet(
     onOpenPrivacyPolicy: () -> Unit,
     onOpenVideoPip: () -> Unit
 ) {
-    LazyColumn(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        item { Text("Ayarlar", fontWeight = FontWeight.Bold, fontSize = 22.sp) }
-        item { Text("Görünüm", fontWeight = FontWeight.SemiBold, color = MakayPrimary) }
+    var homeDraft by remember(homePage) { mutableStateOf(homePage) }
+    var showHomeEditor by remember { mutableStateOf(false) }
+
+    if (showHomeEditor) {
+        AlertDialog(
+            onDismissRequest = { showHomeEditor = false },
+            title = { Text("Başlangıç sayfası") },
+            text = {
+                OutlinedTextField(
+                    value = homeDraft,
+                    onValueChange = { homeDraft = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("URL") },
+                    placeholder = { Text("https://www.google.com/") }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onHomePage(homeDraft)
+                    showHomeEditor = false
+                }) { Text("Kaydet") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    homeDraft = "https://www.google.com/"
+                    onHomePage(homeDraft)
+                    showHomeEditor = false
+                }) { Text("Google") }
+            }
+        )
+    }
+
+    // Samsung Internet tarzı: bölümlü liste
+    LazyColumn(
+        Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(0.dp)
+    ) {
         item {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ThemeMode.entries.forEach { m ->
-                    FilterChip(selected = themeMode == m, onClick = { onTheme(m) }, label = { Text(m.name) })
+            Text("Ayarlar", fontWeight = FontWeight.Bold, fontSize = 24.sp)
+        }
+
+        item { SettingsSectionTitle("Ana sayfa") }
+        item {
+            SettingsNavRow(
+                "Ana sayfa adresi",
+                homePage
+            ) { showHomeEditor = true }
+        }
+        item {
+            SettingsNavRow(
+                "Ana sayfaya git",
+                "Ev (⌂) düğmesi de aynı adresi açar"
+            ) { onGoHome() }
+        }
+        item {
+            Text(
+                "Ev düğmesi her zaman bu adrese döner. Uygulama kapanınca sekmeler temizlenir; sonraki açılışta da bu sayfa yüklenir.",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(vertical = 8.dp)
+            )
+        }
+
+        item { SettingsSectionTitle("Temel") }
+        item {
+            SettingsNavRow(
+                "Arama motoru",
+                searchEngine.label
+            ) {
+                val next = SearchEngine.entries.let { e ->
+                    e[(e.indexOf(searchEngine) + 1) % e.size]
                 }
+                onEngine(next)
             }
         }
         item {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ToolbarPosition.entries.forEach { p ->
-                    FilterChip(selected = toolbarPos == p, onClick = { onToolbar(p) }, label = { Text(if (p == ToolbarPosition.BOTTOM) "Alt çubuk" else "Üst çubuk") })
+            SettingsNavRow(
+                "Tema",
+                when (themeMode) {
+                    ThemeMode.SYSTEM -> "Sistem"
+                    ThemeMode.LIGHT -> "Açık"
+                    ThemeMode.DARK -> "Koyu"
                 }
+            ) {
+                val next = ThemeMode.entries.let { e ->
+                    e[(e.indexOf(themeMode) + 1) % e.size]
+                }
+                onTheme(next)
             }
         }
-        item { Text("Arama motoru", fontWeight = FontWeight.SemiBold, color = MakayPrimary) }
         item {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SearchEngine.entries.forEach { e ->
-                    FilterChip(selected = searchEngine == e, onClick = { onEngine(e) }, label = { Text(e.label) })
-                }
-            }
+            SettingsNavRow(
+                "Varsayılan tarayıcı",
+                if (isDefaultBrowser) "Makay Browser" else "Ayarla"
+            ) { onSetDefaultBrowser() }
         }
-        item { Text("Gizlilik & güvenlik", fontWeight = FontWeight.SemiBold, color = MakayPrimary) }
+
+        item { SettingsSectionTitle("Gizlilik ve güvenlik") }
         item { SwitchRow("Reklam engelleme", adBlock, onAd) }
         item { SwitchRow("İzleme engelleme", trackerBlock, onTracker) }
         item { SwitchRow("Korumalı tarama", safeBrowsing, onSafe) }
-        item { TextButton(onClick = onOpenPrivacy) { Text("Gizlilik panosu") } }
-        item { TextButton(onClick = onClearData) { Text("Tarama verilerini temizle") } }
-        item { TextButton(onClick = onSetSecretPin) { Text("Gizli mod PIN ayarla") } }
+        item { SettingsNavRow("Gizlilik panosu", "Engellenenler") { onOpenPrivacy() } }
+        item { SettingsNavRow("Tarama verilerini temizle") { onClearData() } }
+        item { SettingsNavRow("Şifreler", "Yalnızca bu cihaz") { onOpenPasswords() } }
+        item { SettingsNavRow("Gizli mod PIN") { onSetSecretPin() } }
         item {
-            Button(
-                onClick = onSetDefaultBrowser,
-                modifier = Modifier.fillMaxWidth(),
-                enabled = !isDefaultBrowser
-            ) {
-                Text(if (isDefaultBrowser) "Varsayılan tarayıcı ✓" else "Varsayılan tarayıcı yap")
-            }
+            SettingsNavRow(
+                "WireGuard VPN",
+                if (vpnEnabled) "Açık" else "Kapalı / yapılandır"
+            ) { onOpenVpn() }
         }
-        item { TextButton(onClick = onScanQr) { Text("QR kod tara") } }
-        item { TextButton(onClick = onOpenPasswords) { Text("Şifre yöneticisi (yalnızca cihaz)") } }
-        item { TextButton(onClick = onOpenVpn) { Text("WireGuard VPN") } }
-        item { TextButton(onClick = onOpenPrivacyPolicy) { Text("Gizlilik politikası") } }
-        item { TextButton(onClick = onOpenVideoPip) { Text("Video PiP aç") } }
-        item { Text("Medya & içerik", fontWeight = FontWeight.SemiBold, color = MakayPrimary) }
-        item { SwitchRow("Video asistanı", videoAssist, onVideo) }
-        item { SwitchRow("Koyu tema zorla", forceDark, onDark) }
-        item { SwitchRow("Veri tasarrufu", dataSaver, onData) }
-        item { Text("VPN", fontWeight = FontWeight.SemiBold, color = MakayPrimary) }
+
+        item { SettingsSectionTitle("Kullanışlı özellikler") }
         item {
-            OutlinedTextField(
-                value = vpnInput,
-                onValueChange = onVpnEndpoint,
-                label = { Text("Uç nokta / yapılandırma") },
-                modifier = Modifier.fillMaxWidth()
+            SwitchRow(
+                "Video asistanı",
+                videoAssist,
+                onVideo
             )
         }
-        item { SwitchRow("VPN açık", vpnEnabled, onVpnToggle) }
-        item { Text("Makay ekosistem", fontWeight = FontWeight.SemiBold, color = MakayPrimary) }
-        item { TextButton(onClick = onOpenAccount) { Text(if (accountEmail.isBlank()) "Hesap bağla" else "Hesap: $accountEmail") } }
-        item { TextButton(onClick = onOpenExt) { Text("Eklentiler") } }
-
-        item { Text("Güncelleme", fontWeight = FontWeight.SemiBold, color = MakayPrimary) }
         item {
             Text(
-                "Kaynak: ${BuildConfig.UPDATE_GITHUB_URL}",
+                "Açıkken yalnızca sayfada video varsa ▶ düğmesi görünür.",
                 fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 8.dp)
             )
+        }
+        item { SwitchRow("Koyu tema zorla", forceDark, onDark) }
+        item { SwitchRow("Veri tasarrufu", dataSaver, onData) }
+        item { SettingsNavRow("QR kod tara") { onScanQr() } }
+        item { SettingsNavRow("Eklentiler") { onOpenExt() } }
+
+        item { SettingsSectionTitle("Laboratuvar / hesap") }
+        item {
+            SettingsNavRow(
+                "Makay hesap",
+                accountEmail.ifBlank { "Beklemede — yerel yedek" }
+            ) { onOpenAccount() }
+        }
+
+        item { SettingsSectionTitle("Hakkında") }
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Column(
+                    Modifier.padding(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    AppBrandLogo(size = 64.dp, corner = 14.dp)
+                    Spacer(Modifier.height(10.dp))
+                    Text("Makay Browser", fontWeight = FontWeight.Bold)
+                    Text(
+                        "Sürüm ${BuildConfig.VERSION_NAME}",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 13.sp
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Tasarım ve geliştirme: Murat AKAY",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
         }
         item {
             Button(
@@ -1162,77 +1771,9 @@ private fun SettingsSheet(
                 )
             }
         }
-        item { TextButton(onClick = onOpenReleases) { Text("GitHub Releases") } }
-        item { TextButton(onClick = onOpenGithub) { Text("Depo: makaydestek/makay-browser") } }
-
-        item {
-            Text(
-                "ℹ️ Hakkında",
-                fontWeight = FontWeight.Bold,
-                fontSize = 20.sp,
-                modifier = Modifier.padding(top = 8.dp)
-            )
-        }
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-            ) {
-                Column(
-                    Modifier.padding(16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    AppBrandLogo(size = 72.dp, corner = 16.dp)
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        text = "Makay Browser",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = "Sürüm: ${BuildConfig.VERSION_NAME}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    HorizontalDivider()
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        text = "Geliştirici",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "Bu uygulamanın tasarımı ve geliştirmesi Murat AKAY tarafından yapılmıştır.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    HorizontalDivider()
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        text = "© 2026 Tüm hakları saklıdır. Sideload / yerel dağıtım için hazırlanmıştır.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = BuildConfig.UPDATE_GITHUB_URL,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MakayPrimary,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(onClick = onOpenGithub)
-                    )
-                }
-            }
-        }
-        item { Spacer(Modifier.height(24.dp)) }
+        item { SettingsNavRow("Gizlilik politikası") { onOpenPrivacyPolicy() } }
+        item { SettingsNavRow("GitHub Releases") { onOpenReleases() } }
+        item { SettingsNavRow("Kaynak depo", BuildConfig.UPDATE_GITHUB_URL) { onOpenGithub() } }
+        item { Spacer(Modifier.height(28.dp)) }
     }
 }

@@ -42,7 +42,9 @@ fun Context.findActivity(): Activity? {
 fun AppUpdateHost(
     openFromNotification: Boolean = false,
     autoDownload: Boolean = false,
-    promptToken: Long = 0L
+    promptToken: Long = 0L,
+    /** Splash bitmeden diyalog gösterme (bildirimden açılış hariç). */
+    allowShowDialog: Boolean = true
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as Application
@@ -66,6 +68,10 @@ fun AppUpdateHost(
 
     DisposableEffect(lifecycleOwner, activity) {
         val observer = LifecycleEventObserver { _, event ->
+            // VideoPlayer ile aynı: her öne gelişte açılış kontrolünü tetikle
+            if (event == Lifecycle.Event.ON_START) {
+                viewModel.checkOnLaunch()
+            }
             if (event == Lifecycle.Event.ON_RESUME &&
                 state.needsInstallPermission &&
                 activity != null
@@ -77,7 +83,7 @@ fun AppUpdateHost(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    if (state.dialogVisible && state.available != null) {
+    if (allowShowDialog && state.dialogVisible && state.available != null) {
         val update = state.available!!
         AlertDialog(
             onDismissRequest = {
@@ -98,7 +104,7 @@ fun AppUpdateHost(
                     )
                     Text(
                         "Güncelleme yalnızca resmi GitHub Releases’ten indirilir. " +
-                            "Kurulumdan önce paket adı, imza ve (varsa) SHA-256 doğrulanır.",
+                            "Kurulumdan önce paket adı, imza ve SHA-256 doğrulanır.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

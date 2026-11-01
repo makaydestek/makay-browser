@@ -7,8 +7,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import androidx.core.content.FileProvider
-import androidx.security.crypto.EncryptedSharedPreferences
-import androidx.security.crypto.MasterKey
+import com.makay.browser.data.SecurePrefsFactory
 import java.io.File
 
 /**
@@ -24,18 +23,7 @@ class WireGuardManager(context: Context) {
 
     private val app = context.applicationContext
 
-    private val prefs by lazy {
-        val master = MasterKey.Builder(app)
-            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-            .build()
-        EncryptedSharedPreferences.create(
-            app,
-            "makay_wg_secure",
-            master,
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-        )
-    }
+    private val prefs by lazy { SecurePrefsFactory.create(app, "makay_wg_secure") }
 
     fun saveConfig(confText: String): WireGuardConfig {
         val cfg = WireGuardConfig.parse(confText)

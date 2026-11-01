@@ -53,6 +53,11 @@ enum class BrowserSheet {
     Passwords, Vpn, PrivacyPolicy
 }
 
+data class LinkContext(
+    val url: String,
+    val isImage: Boolean = false
+)
+
 data class BrowserUiState(
     val tabs: List<BrowserTab> = listOf(BrowserTab()),
     val activeTabId: String = "",
@@ -60,6 +65,7 @@ data class BrowserUiState(
     val addressText: String = "",
     val sheet: BrowserSheet = BrowserSheet.None,
     val findQuery: String = "",
+    val findBarVisible: Boolean = false,
     val pageTextCache: String = "",
     val assistAnswer: String = "",
     val adsBlocked: Long = 0,
@@ -68,8 +74,11 @@ data class BrowserUiState(
     val pendingLoadUrl: String? = null,
     val pendingJs: String? = null,
     val pendingFind: String? = null,
+    val pendingFindNav: String? = null,
     val pendingNav: String? = null,
-    val webReloadToken: Long = 0
+    val webReloadToken: Long = 0,
+    val linkContext: LinkContext? = null,
+    val focusOmniboxToken: Long = 0
 )
 
 class BrowserViewModel(app: Application) : AndroidViewModel(app) {
@@ -81,11 +90,11 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     private val accountRepo = MakayAccountRepository(app)
     private val sessionStore = SessionStore(app)
     private val downloadHelper = DownloadHelper(app)
-    private val passwordVault = PasswordVault.get(app)
+    private val passwordVault by lazy { PasswordVault.get(app) }
     val wireGuard = WireGuardManager.get(app)
     private val gson = Gson()
 
-    private val _passwords = MutableStateFlow(passwordVault.listAll())
+    private val _passwords = MutableStateFlow<List<SavedCredential>>(emptyList())
     val passwords: StateFlow<List<SavedCredential>> = _passwords.asStateFlow()
 
     private val _pendingVideo = MutableStateFlow<Pair<String, String>?>(null)
@@ -93,7 +102,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     private var tts: TextToSpeech? = null
 
-    private val _ui = MutableStateFlow(restoreOrFreshSession())
+    private val _ui = MutableStateFlow(freshHomeSession())
     val ui: StateFlow<BrowserUiState> = _ui.asStateFlow()
 
     private val _unsafePrompt = MutableStateFlow<String?>(null)
@@ -133,33 +142,63 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun restoreOrFreshSession(): BrowserUiState {
-        val saved = sessionStore.load()
-        if (saved != null && saved.tabs.isNotEmpty()) {
-            val tabs = saved.tabs.map {
-                BrowserTab(
-                    id = it.id,
-                    title = it.title.ifBlank { "Sekme" },
-                    url = it.url,
-                    groupId = it.groupId,
-                    desktopMode = it.desktopMode
-                )
-            }
-            val active = tabs.firstOrNull { it.id == saved.activeTabId }?.id ?: tabs.first().id
-            return BrowserUiState(
-                tabs = tabs,
-                activeTabId = active,
-                addressText = tabs.firstOrNull { it.id == active }?.url.orEmpty(),
-                pendingLoadUrl = tabs.firstOrNull { it.id == active }?.url?.takeIf { it.isNotBlank() }
-            )
-        }
-        val tab = BrowserTab()
-        return BrowserUiState(tabs = listOf(tab), activeTabId = tab.id)
+    private fun homeUrl(): String =
+        prefs.homePage.value.ifBlank { BrowserPreferences.DEFAULT_HOME }
+
+    private fun homeTab(secret: Boolean = false): BrowserTab {
+        val url = homeUrl()
+        return BrowserTab(
+            url = url,
+            title = "Ana sayfa",
+            isSecret = secret,
+            isLoading = true
+        )
     }
 
+    /**
+     * Chrome «Belirli bir sayfayı aç»: her açılışta anasayfa.
+     * Önceki sekmeler geri yüklenmez.
+     */
+    private fun freshHomeSession(): BrowserUiState {
+        sessionStore.clear()
+        val tab = homeTab()
+        return BrowserUiState(
+            tabs = listOf(tab),
+            activeTabId = tab.id,
+            addressText = tab.url,
+            pendingLoadUrl = tab.url
+        )
+    }
+
+    /** Sekmeler kapanışta tutulmaz — kayıt silinir. */
     fun persistSession() {
-        val s = _ui.value
-        sessionStore.save(s.tabs, s.activeTabId, s.secretMode)
+        sessionStore.clear()
+    }
+
+    fun goHome() {
+        val home = homeUrl()
+        _ui.update { state ->
+            val tabs = state.tabs.map { t ->
+                if (t.id == state.activeTabId) {
+                    t.copy(url = home, isLoading = true, progress = 0, title = "Ana sayfa")
+                } else t
+            }
+            state.copy(
+                tabs = tabs,
+                addressText = home,
+                pendingLoadUrl = home,
+                sheet = BrowserSheet.None,
+                findBarVisible = false,
+                webReloadToken = System.currentTimeMillis()
+            )
+        }
+    }
+
+    fun setHomePage(url: String) {
+        val normalized = UrlUtils.normalizeInput(url, prefs.searchEngine.value)
+            .takeIf { UrlUtils.isHttp(it) }
+            ?: BrowserPreferences.DEFAULT_HOME
+        prefs.setHomePage(normalized)
     }
 
     fun refreshDefaultBrowserFlag() {
@@ -192,6 +231,19 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun snackDownloadStarted() = snack("İndirme başladı")
+
+    fun downloadUrl(url: String) {
+        if (url.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                downloadHelper.enqueue(url, null, null, null)
+            }.onSuccess {
+                snack("İndirme başladı")
+            }.onFailure {
+                snack(it.message ?: "İndirme başlatılamadı")
+            }
+        }
+    }
 
     fun clearBrowsingData(
         cookies: Boolean,
@@ -445,20 +497,33 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun closeTab(id: String) {
         _ui.update { state ->
             val remaining = state.tabs.filterNot { it.id == id }
-            val tabs = remaining.ifEmpty { listOf(BrowserTab(isSecret = state.secretMode)) }
+            val tabs = remaining.ifEmpty { listOf(homeTab(secret = state.secretMode)) }
             val active = when {
                 state.activeTabId != id -> state.activeTabId
                 else -> tabs.last().id
             }
-            state.copy(tabs = tabs, activeTabId = active, sheet = BrowserSheet.Tabs)
+            val activeUrl = tabs.firstOrNull { it.id == active }?.url.orEmpty()
+            state.copy(
+                tabs = tabs,
+                activeTabId = active,
+                addressText = activeUrl,
+                pendingLoadUrl = activeUrl.takeIf { it.isNotBlank() },
+                sheet = BrowserSheet.Tabs
+            )
         }
         persistSession()
     }
 
     fun closeAllTabs() {
-        val tab = BrowserTab(isSecret = _ui.value.secretMode)
+        val tab = homeTab(secret = _ui.value.secretMode)
         _ui.update {
-            it.copy(tabs = listOf(tab), activeTabId = tab.id, addressText = "", sheet = BrowserSheet.None)
+            it.copy(
+                tabs = listOf(tab),
+                activeTabId = tab.id,
+                addressText = tab.url,
+                pendingLoadUrl = tab.url,
+                sheet = BrowserSheet.None
+            )
         }
         persistSession()
     }
@@ -480,37 +545,27 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleSecretMode(enable: Boolean) {
         if (!enable) {
             viewModelScope.launch(Dispatchers.IO) { db.history().clearSecret() }
-            val restored = sessionStore.load()
-            val normal = if (restored != null && restored.tabs.isNotEmpty()) {
-                restored.tabs.map {
-                    BrowserTab(id = it.id, title = it.title, url = it.url, groupId = it.groupId)
-                }
-            } else {
-                _ui.value.tabs.filterNot { it.isSecret }.ifEmpty { listOf(BrowserTab()) }
-            }
-            val active = restored?.activeTabId?.takeIf { id -> normal.any { it.id == id } }
-                ?: normal.first().id
+            val tab = homeTab(secret = false)
             _ui.update {
                 it.copy(
                     secretMode = false,
-                    tabs = normal,
-                    activeTabId = active,
-                    addressText = normal.firstOrNull { it.id == active }?.url.orEmpty(),
-                    pendingLoadUrl = normal.firstOrNull { it.id == active }?.url?.takeIf { u -> u.isNotBlank() }
+                    tabs = listOf(tab),
+                    activeTabId = tab.id,
+                    addressText = tab.url,
+                    pendingLoadUrl = tab.url
                 )
             }
             persistSession()
         } else {
-            // Normal sekmeleri kaydet, gizli oturuma geç
             persistSession()
-            val tab = BrowserTab(isSecret = true)
+            val tab = homeTab(secret = true)
             _ui.update {
                 it.copy(
                     secretMode = true,
                     tabs = listOf(tab),
                     activeTabId = tab.id,
-                    addressText = "",
-                    pendingLoadUrl = null
+                    addressText = tab.url,
+                    pendingLoadUrl = tab.url
                 )
             }
         }
@@ -587,7 +642,66 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun findInPage(query: String) {
-        _ui.update { it.copy(findQuery = query, pendingFind = query, sheet = BrowserSheet.None) }
+        _ui.update {
+            it.copy(
+                findQuery = query,
+                pendingFind = query,
+                findBarVisible = true,
+                sheet = BrowserSheet.None
+            )
+        }
+    }
+
+    fun openFindBar() {
+        _ui.update { it.copy(findBarVisible = true, sheet = BrowserSheet.None) }
+    }
+
+    fun closeFindBar() {
+        _ui.update {
+            it.copy(findBarVisible = false, findQuery = "", pendingFindNav = "clear")
+        }
+    }
+
+    fun findNext() = _ui.update { it.copy(pendingFindNav = "next") }
+    fun findPrevious() = _ui.update { it.copy(pendingFindNav = "prev") }
+    fun consumePendingFindNav() = _ui.update { it.copy(pendingFindNav = null) }
+
+    fun showLinkContext(url: String, isImage: Boolean = false) {
+        if (url.isBlank()) return
+        _ui.update { it.copy(linkContext = LinkContext(url = url, isImage = isImage)) }
+    }
+
+    fun dismissLinkContext() = _ui.update { it.copy(linkContext = null) }
+
+    fun copyText(text: String, label: String = "Bağlantı kopyalandı") {
+        if (text.isBlank()) return
+        val cm = getApplication<Application>()
+            .getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("makay", text))
+        snack(label)
+    }
+
+    fun copyCurrentLink() {
+        val url = activeTab()?.url.orEmpty()
+        if (url.isBlank()) {
+            snack("Kopyalanacak adres yok")
+            return
+        }
+        copyText(url)
+    }
+
+    fun selectAdjacentTab(delta: Int) {
+        val tabs = _ui.value.tabs
+        if (tabs.size < 2) return
+        val idx = tabs.indexOfFirst { it.id == _ui.value.activeTabId }.takeIf { it >= 0 } ?: 0
+        val next = (idx + delta).floorMod(tabs.size)
+        selectTab(tabs[next].id)
+    }
+
+    private fun Int.floorMod(m: Int): Int = ((this % m) + m) % m
+
+    fun focusOmnibox() {
+        _ui.update { it.copy(focusOmniboxToken = System.currentTimeMillis(), sheet = BrowserSheet.None) }
     }
 
     fun sharePage(): Intent? {
@@ -596,6 +710,14 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         return Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, "${tab.title}\n${tab.url}")
+        }
+    }
+
+    fun shareUrl(url: String): Intent? {
+        if (url.isBlank()) return null
+        return Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, url)
         }
     }
 

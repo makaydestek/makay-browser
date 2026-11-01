@@ -32,22 +32,59 @@ object ReaderModeScript {
     }
 }
 
+/**
+ * Yalnızca sayfada gerçek video varken ▶ düğmesi gösterir.
+ * Video yoksa gizli — "Video bulunamadı" uyarısı yok.
+ */
 object VideoAssistantScript {
     const val ENABLE = """
 (function(){
   if (window.__makayVideoAssist) return;
   window.__makayVideoAssist = true;
-  var btn = document.createElement('div');
-  btn.id = 'makay-va';
-  btn.textContent = '▶';
-  btn.style.cssText = 'position:fixed;right:16px;bottom:88px;z-index:2147483647;width:44px;height:44px;border-radius:22px;background:#3F8CFF;color:#fff;display:flex;align-items:center;justify-content:center;font-size:18px;box-shadow:0 4px 12px rgba(0,0,0,.35);';
-  btn.onclick = function(){
-    var v = document.querySelector('video');
-    if(!v){ alert('Video bulunamadı'); return; }
-    if (v.requestFullscreen) v.requestFullscreen();
-    else if (v.webkitEnterFullscreen) v.webkitEnterFullscreen();
-  };
-  document.documentElement.appendChild(btn);
+  var btn = null;
+  function ensureBtn(){
+    if (btn) return btn;
+    btn = document.createElement('div');
+    btn.id = 'makay-va';
+    btn.setAttribute('aria-label','Video');
+    btn.textContent = '▶';
+    btn.style.cssText = 'position:fixed;right:16px;bottom:88px;z-index:2147483647;width:44px;height:44px;border-radius:22px;background:#3F8CFF;color:#fff;display:none;align-items:center;justify-content:center;font-size:18px;box-shadow:0 4px 12px rgba(0,0,0,.35);';
+    btn.onclick = function(ev){
+      ev.stopPropagation();
+      var v = document.querySelector('video');
+      if(!v){ sync(); return; }
+      try {
+        if (v.requestFullscreen) v.requestFullscreen();
+        else if (v.webkitEnterFullscreen) v.webkitEnterFullscreen();
+        else v.play();
+      } catch(e) {}
+    };
+    (document.documentElement||document.body).appendChild(btn);
+    return btn;
+  }
+  function hasVisibleVideo(){
+    var list = document.querySelectorAll('video');
+    for (var i=0;i<list.length;i++){
+      var v = list[i];
+      if (!v) continue;
+      var r = v.getBoundingClientRect();
+      if (r.width >= 40 && r.height >= 40) return true;
+      if (v.readyState > 0 || (v.src||v.currentSrc)) return true;
+    }
+    return false;
+  }
+  function sync(){
+    if (hasVisibleVideo()) {
+      ensureBtn().style.display = 'flex';
+    } else if (btn) {
+      btn.style.display = 'none';
+    }
+  }
+  sync();
+  try {
+    new MutationObserver(sync).observe(document.documentElement,{childList:true,subtree:true});
+  } catch(e) {}
+  setInterval(sync, 2000);
 })();
 """
 }

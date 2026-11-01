@@ -15,12 +15,14 @@ class AdBlockEngine(context: Context) {
         private set
 
     init {
-        context.assets.open("adblock_hosts.txt").bufferedReader().useLines { lines ->
-            lines.forEach { raw ->
-                val line = raw.trim()
-                if (line.isEmpty() || line.startsWith("#")) return@forEach
-                blockedHosts.add(line.lowercase())
-                trackerHosts.add(line.lowercase())
+        runCatching {
+            context.assets.open("adblock_hosts.txt").bufferedReader().useLines { lines ->
+                lines.forEach { raw ->
+                    val line = raw.trim()
+                    if (line.isEmpty() || line.startsWith("#")) return@forEach
+                    blockedHosts.add(line.lowercase())
+                    trackerHosts.add(line.lowercase())
+                }
             }
         }
         // Ek bilinen izleyiciler

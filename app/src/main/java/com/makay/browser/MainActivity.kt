@@ -5,7 +5,6 @@ import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -19,7 +18,6 @@ import com.makay.browser.browser.BrowserViewModel
 import com.makay.browser.data.ThemeRepository
 import com.makay.browser.ui.AppWithSplash
 import com.makay.browser.ui.theme.MakayBrowserTheme
-import com.makay.browser.update.AppUpdateHost
 import com.makay.browser.update.AppUpdateRepository
 
 class MainActivity : FragmentActivity() {
@@ -48,14 +46,12 @@ class MainActivity : FragmentActivity() {
                     val promptToken by _updatePromptToken
                     val fromNotif by _updateFromNotification
                     val autoDl by _updateAutoDownload
-                    Box(Modifier.fillMaxSize()) {
-                        AppWithSplash(viewModel = browserVm)
-                        AppUpdateHost(
-                            openFromNotification = fromNotif,
-                            autoDownload = autoDl,
-                            promptToken = promptToken
-                        )
-                    }
+                    AppWithSplash(
+                        viewModel = browserVm,
+                        openFromNotification = fromNotif,
+                        autoDownload = autoDl,
+                        promptToken = promptToken
+                    )
                 }
             }
         }

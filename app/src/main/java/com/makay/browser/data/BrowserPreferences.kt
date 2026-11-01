@@ -25,6 +25,12 @@ class BrowserPreferences private constructor(context: Context) {
     private val _searchEngine = MutableStateFlow(readEngine())
     val searchEngine: StateFlow<SearchEngine> = _searchEngine.asStateFlow()
 
+    /** Chrome tarzı: «Belirli bir sayfayı aç» — varsayılan Google */
+    private val _homePage = MutableStateFlow(
+        prefs.getString("home_page", DEFAULT_HOME)?.trim().orEmpty().ifBlank { DEFAULT_HOME }
+    )
+    val homePage: StateFlow<String> = _homePage.asStateFlow()
+
     private val _toolbarPosition = MutableStateFlow(
         runCatching { ToolbarPosition.valueOf(prefs.getString("toolbar", ToolbarPosition.BOTTOM.name)!!) }
             .getOrDefault(ToolbarPosition.BOTTOM)
@@ -94,6 +100,12 @@ class BrowserPreferences private constructor(context: Context) {
         _searchEngine.value = engine
     }
 
+    fun setHomePage(url: String) {
+        val normalized = url.trim().ifBlank { DEFAULT_HOME }
+        prefs.edit().putString("home_page", normalized).apply()
+        _homePage.value = normalized
+    }
+
     fun setToolbarPosition(pos: ToolbarPosition) {
         prefs.edit().putString("toolbar", pos.name).apply()
         _toolbarPosition.value = pos
@@ -129,6 +141,7 @@ class BrowserPreferences private constructor(context: Context) {
     }
 
     companion object {
+        const val DEFAULT_HOME = "https://www.google.com/"
         const val DEFAULT_MENU = "bookmarks,history,downloads,extensions,reader,find,share,desktop,secret,settings,assist"
         const val DEFAULT_EXTENSIONS =
             """[{"id":"adblock","name":"Reklam Engelleyici","enabled":true,"type":"content_blocker"},{"id":"translate","name":"Çevirmen","enabled":true,"type":"translate"},{"id":"dark","name":"Koyu Tema Zorla","enabled":false,"type":"dark"},{"id":"shopping","name":"Akıllı Alışveriş","enabled":false,"type":"shopping"}]"""

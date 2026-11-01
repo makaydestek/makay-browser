@@ -2,6 +2,7 @@ package com.makay.browser.browser
 
 import android.content.Context
 import com.google.gson.Gson
+import com.google.gson.annotations.SerializedName
 
 /** Açık sekmeleri kalıcı saklar (gizli mod hariç). */
 class SessionStore(context: Context) {
@@ -11,16 +12,16 @@ class SessionStore(context: Context) {
     private val gson = Gson()
 
     data class SavedTab(
-        val id: String,
-        val title: String,
-        val url: String,
-        val groupId: Long? = null,
-        val desktopMode: Boolean = false
+        @SerializedName("id") val id: String = "",
+        @SerializedName("title") val title: String = "",
+        @SerializedName("url") val url: String = "",
+        @SerializedName("groupId") val groupId: Long? = null,
+        @SerializedName("desktopMode") val desktopMode: Boolean = false
     )
 
     data class SavedSession(
-        val tabs: List<SavedTab>,
-        val activeTabId: String
+        @SerializedName("tabs") val tabs: List<SavedTab>? = null,
+        @SerializedName("activeTabId") val activeTabId: String = ""
     )
 
     fun save(tabs: List<BrowserTab>, activeTabId: String, secretMode: Boolean) {
@@ -40,8 +41,22 @@ class SessionStore(context: Context) {
     fun load(): SavedSession? {
         val raw = prefs.getString(KEY, null) ?: return null
         return runCatching {
-            gson.fromJson(raw, SavedSession::class.java)
-        }.getOrNull()?.takeIf { it.tabs.isNotEmpty() }
+            val session = gson.fromJson(raw, SavedSession::class.java) ?: return@runCatching null
+            val tabs = session.tabs
+                ?.mapNotNull { tab ->
+                    if (tab.id.isBlank()) null
+                    else tab.copy(
+                        title = tab.title.ifBlank { "Sekme" },
+                        url = tab.url.orEmpty()
+                    )
+                }
+                ?.takeIf { it.isNotEmpty() }
+                ?: return@runCatching null
+            session.copy(tabs = tabs)
+        }.getOrElse {
+            clear()
+            null
+        }
     }
 
     fun clear() {
