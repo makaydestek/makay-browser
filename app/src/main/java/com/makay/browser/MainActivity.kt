@@ -30,7 +30,7 @@ class MainActivity : FragmentActivity() {
     private val _updateAutoDownload = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        installSplashScreen()
+        installSplashScreen().setOnExitAnimationListener { it.remove() }
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         themeRepository = ThemeRepository.getInstance(this)
