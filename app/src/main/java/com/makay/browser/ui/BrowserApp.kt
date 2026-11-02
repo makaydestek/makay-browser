@@ -528,6 +528,7 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                         }
                     }
                     BrowserSheet.Bookmarks -> BookmarksSheet(viewModel, bookmarks)
+                    BrowserSheet.BookmarkTransfer -> BookmarkTransferSheet(viewModel)
                     BrowserSheet.History -> Column(Modifier.padding(16.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("Geçmiş", fontWeight = FontWeight.Bold, fontSize = 20.sp)
@@ -2143,7 +2144,16 @@ private fun BookmarksSheet(vm: BrowserViewModel, bookmarks: List<BookmarkEntity>
     var moveTarget by remember { mutableStateOf("") }
     val groups = bookmarks.groupBy { it.folder.ifBlank { "Genel" } }.toSortedMap()
     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Text("Yer imleri", fontWeight = FontWeight.Bold, fontSize = 20.sp)
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Yer imleri", fontWeight = FontWeight.Bold, fontSize = 20.sp)
+            TextButton(onClick = { vm.openSheet(BrowserSheet.BookmarkTransfer) }) {
+                Text("İçe / Dışa Aktar")
+            }
+        }
         OutlinedTextField(
             value = folderName,
             onValueChange = { folderName = it },

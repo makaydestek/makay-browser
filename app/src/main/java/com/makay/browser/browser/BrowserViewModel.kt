@@ -53,7 +53,7 @@ data class ExtensionItem(
 enum class BrowserSheet {
     None, Tabs, Menu, Bookmarks, History, Downloads, Settings,
     Extensions, Assist, Find, QrInfo, SavedPages, TabGroups, Account, Privacy,
-    Passwords, Vpn, PrivacyPolicy, SiteInfo, MenuCustomize
+    Passwords, Vpn, PrivacyPolicy, SiteInfo, MenuCustomize, BookmarkTransfer
 }
 
 data class PasswordOffer(
@@ -830,6 +830,63 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     fun deleteBookmark(item: BookmarkEntity) {
         viewModelScope.launch(Dispatchers.IO) { db.bookmarks().delete(item) }
+    }
+
+    /**
+     * Netscape HTML yer imi dosyasını içe aktarır.
+     * @param preserveFolders true: HTML klasör yapısı korunur; false: hepsi [targetFolder]'a yazılır
+     */
+    fun importBookmarksFromUri(
+        uri: Uri,
+        preserveFolders: Boolean,
+        targetFolder: String = "Genel"
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val app = getApplication<Application>()
+                val html = app.contentResolver.openInputStream(uri)?.use { stream ->
+                    stream.bufferedReader(Charsets.UTF_8).readText()
+                } ?: error("Dosya okunamadı")
+                val flat = targetFolder.trim().ifBlank { "Genel" }
+                val items = BookmarkHtmlIO.parse(html, preserveFolders, flat)
+                if (items.isEmpty()) {
+                    snack("Dosyada yer imi bulunamadı")
+                    return@launch
+                }
+                val secret = _ui.value.secretMode
+                var count = 0
+                items.forEach { item ->
+                    db.bookmarks().upsert(
+                        BookmarkEntity(
+                            title = item.title,
+                            url = item.url,
+                            folder = item.folder.ifBlank { flat },
+                            secretOnly = secret
+                        )
+                    )
+                    count++
+                }
+                snack("$count yer imi içe aktarıldı")
+            }.onFailure {
+                snack("İçe aktarma başarısız: ${it.message ?: "bilinmeyen hata"}")
+            }
+        }
+    }
+
+    /** Dışa aktarım HTML içeriği üretir (CreateDocument ile kaydetmek için). */
+    fun buildBookmarkExportHtml(preserveFolders: Boolean, onReady: (String?) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val current = if (_ui.value.secretMode) secretBookmarks.value else bookmarks.value
+            if (current.isEmpty()) {
+                snack("Dışa aktarılacak yer imi yok")
+                withContext(Dispatchers.Main) { onReady(null) }
+                return@launch
+            }
+            val grouped = current.groupBy { it.folder.ifBlank { "Genel" } }
+                .mapValues { (_, rows) -> rows.map { it.title to it.url } }
+            val html = BookmarkHtmlIO.exportGrouped(grouped, preserveFolders)
+            withContext(Dispatchers.Main) { onReady(html) }
+        }
     }
 
     fun clearHistory() {
