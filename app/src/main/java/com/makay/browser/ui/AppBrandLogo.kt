@@ -23,11 +23,8 @@ fun AppBrandLogo(
     size: Dp = 96.dp,
     corner: Dp = 20.dp
 ) {
-    val resId = if (size >= 56.dp) {
-        R.drawable.ic_launcher_fg
-    } else {
-        R.drawable.ic_app_logo
-    }
+    // ic_app_logo teal zeminli tam marka; küçük boyutta da aynı çizim kullanılır
+    val resId = R.drawable.ic_app_logo
     Image(
         painter = painterResource(resId),
         contentDescription = "Makay Browser",

@@ -123,6 +123,8 @@ fun BrowserWebView(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
                 )
+                // OEM WebView'lar ilk boyamada siyah zemin gösterebiliyor
+                setBackgroundColor(android.graphics.Color.WHITE)
                 settings.javaScriptEnabled = javascriptEnabled
                 settings.domStorageEnabled = true
                 settings.databaseEnabled = true

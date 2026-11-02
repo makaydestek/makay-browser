@@ -19,6 +19,7 @@ import com.makay.browser.data.ThemeRepository
 import com.makay.browser.ui.AppWithSplash
 import com.makay.browser.ui.theme.MakayBrowserTheme
 import com.makay.browser.update.AppUpdateRepository
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : FragmentActivity() {
 
@@ -30,7 +31,10 @@ class MainActivity : FragmentActivity() {
     private val _updateAutoDownload = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        installSplashScreen().setOnExitAnimationListener { it.remove() }
+        val splashScreen = installSplashScreen()
+        // Compose ilk karesini çizene kadar sistem splash kalsın (siyah ara kare yok)
+        val keepSystemSplash = AtomicBoolean(true)
+        splashScreen.setKeepOnScreenCondition { keepSystemSplash.get() }
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         themeRepository = ThemeRepository.getInstance(this)
@@ -41,6 +45,7 @@ class MainActivity : FragmentActivity() {
             MakayBrowserTheme(themeRepository = themeRepository) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
+                    // Açılışta teal altlık AppWithSplash'te; tema rengi splash sonrası geçerli
                     color = MaterialTheme.colorScheme.background
                 ) {
                     val promptToken by _updatePromptToken
@@ -50,7 +55,8 @@ class MainActivity : FragmentActivity() {
                         viewModel = browserVm,
                         openFromNotification = fromNotif,
                         autoDownload = autoDl,
-                        promptToken = promptToken
+                        promptToken = promptToken,
+                        onFirstFrame = { keepSystemSplash.set(false) }
                     )
                 }
             }
