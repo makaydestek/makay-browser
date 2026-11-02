@@ -832,6 +832,17 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) { db.bookmarks().delete(item) }
     }
 
+    private val _bookmarkTransferBusy = MutableStateFlow(false)
+    val bookmarkTransferBusy: StateFlow<Boolean> = _bookmarkTransferBusy.asStateFlow()
+
+    private val _bookmarkTransferNeedFile = MutableStateFlow<String?>(null)
+    /** Tek tık başarısız olursa UI dosya seçici açsın (kaynak tarayıcı adı). */
+    val bookmarkTransferNeedFile: StateFlow<String?> = _bookmarkTransferNeedFile.asStateFlow()
+
+    fun clearBookmarkTransferNeedFile() {
+        _bookmarkTransferNeedFile.value = null
+    }
+
     /**
      * Netscape HTML yer imi dosyasını içe aktarır.
      * @param preserveFolders true: HTML klasör yapısı korunur; false: hepsi [targetFolder]'a yazılır
@@ -842,6 +853,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         targetFolder: String = "Genel"
     ) {
         viewModelScope.launch(Dispatchers.IO) {
+            _bookmarkTransferBusy.value = true
             runCatching {
                 val app = getApplication<Application>()
                 val html = app.contentResolver.openInputStream(uri)?.use { stream ->
@@ -849,31 +861,75 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 } ?: error("Dosya okunamadı")
                 val flat = targetFolder.trim().ifBlank { "Genel" }
                 val items = BookmarkHtmlIO.parse(html, preserveFolders, flat)
-                if (items.isEmpty()) {
-                    snack("Dosyada yer imi bulunamadı")
-                    return@launch
-                }
-                val secret = _ui.value.secretMode
-                var count = 0
-                items.forEach { item ->
-                    db.bookmarks().upsert(
-                        BookmarkEntity(
-                            title = item.title,
-                            url = item.url,
-                            folder = item.folder.ifBlank { flat },
-                            secretOnly = secret
-                        )
-                    )
-                    count++
-                }
-                snack("$count yer imi içe aktarıldı")
+                persistImported(items, flat)
             }.onFailure {
                 snack("İçe aktarma başarısız: ${it.message ?: "bilinmeyen hata"}")
             }
+            _bookmarkTransferBusy.value = false
         }
     }
 
-    /** Dışa aktarım HTML içeriği üretir (CreateDocument ile kaydetmek için). */
+    /**
+     * Kurulu tarayıcıdan tek tıkla içe aktar (provider → İndirilenler HTML).
+     * Bulunamazsa [bookmarkTransferNeedFile] ile dosya seçici istenir.
+     */
+    fun importBookmarksFromBrowser(
+        packageName: String,
+        browserLabel: String,
+        preserveFolders: Boolean = true,
+        targetFolder: String = "Genel"
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _bookmarkTransferBusy.value = true
+            val flat = targetFolder.trim().ifBlank { browserLabel.ifBlank { "Genel" } }
+            val result = runCatching {
+                BookmarkDirectImporter.importFromBrowser(
+                    context = getApplication(),
+                    packageName = packageName,
+                    preserveFolders = preserveFolders,
+                    flatFolder = flat
+                )
+            }.getOrNull()
+
+            if (result != null && result.items.isNotEmpty()) {
+                persistImported(result.items, flat)
+                snack("${result.items.size} yer imi aktarıldı · ${result.source}")
+            } else {
+                _bookmarkTransferNeedFile.value = browserLabel
+                snack("$browserLabel doğrudan okunamadı — HTML dosyasını seçin")
+            }
+            _bookmarkTransferBusy.value = false
+        }
+    }
+
+    /** Dışa aktar: İndirilenler’e kaydet + paylaşım URI’si hazırla. */
+    fun exportBookmarksOneTap(
+        preserveFolders: Boolean = true,
+        onReady: (shareUri: Uri?, downloadsSaved: Boolean) -> Unit
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _bookmarkTransferBusy.value = true
+            val current = if (_ui.value.secretMode) secretBookmarks.value else bookmarks.value
+            if (current.isEmpty()) {
+                snack("Dışa aktarılacak yer imi yok")
+                _bookmarkTransferBusy.value = false
+                withContext(Dispatchers.Main) { onReady(null, false) }
+                return@launch
+            }
+            val app = getApplication<Application>()
+            val html = BookmarkExporter.buildHtml(current, preserveFolders)
+            val downloadOk = BookmarkExporter.saveToDownloads(app, html) != null
+            val shareUri = runCatching { BookmarkExporter.writeShareUri(app, html) }.getOrNull()
+            if (downloadOk) {
+                snack("İndirilenler’e kaydedildi (makay-bookmarks.html)")
+            } else if (shareUri == null) {
+                snack("Dışa aktarma başarısız")
+            }
+            _bookmarkTransferBusy.value = false
+            withContext(Dispatchers.Main) { onReady(shareUri, downloadOk) }
+        }
+    }
+
     fun buildBookmarkExportHtml(preserveFolders: Boolean, onReady: (String?) -> Unit) {
         viewModelScope.launch(Dispatchers.IO) {
             val current = if (_ui.value.secretMode) secretBookmarks.value else bookmarks.value
@@ -882,11 +938,30 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 withContext(Dispatchers.Main) { onReady(null) }
                 return@launch
             }
-            val grouped = current.groupBy { it.folder.ifBlank { "Genel" } }
-                .mapValues { (_, rows) -> rows.map { it.title to it.url } }
-            val html = BookmarkHtmlIO.exportGrouped(grouped, preserveFolders)
+            val html = BookmarkExporter.buildHtml(current, preserveFolders)
             withContext(Dispatchers.Main) { onReady(html) }
         }
+    }
+
+    private suspend fun persistImported(items: List<ImportedBookmark>, flatFallback: String) {
+        if (items.isEmpty()) {
+            snack("Yer imi bulunamadı")
+            return
+        }
+        val secret = _ui.value.secretMode
+        var count = 0
+        items.forEach { item ->
+            db.bookmarks().upsert(
+                BookmarkEntity(
+                    title = item.title,
+                    url = item.url,
+                    folder = item.folder.ifBlank { flatFallback },
+                    secretOnly = secret
+                )
+            )
+            count++
+        }
+        snack("$count yer imi içe aktarıldı")
     }
 
     fun clearHistory() {

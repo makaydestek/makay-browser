@@ -6,7 +6,6 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,22 +18,25 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Upload
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,6 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
+import com.makay.browser.browser.BookmarkExporter
 import com.makay.browser.browser.BrowserViewModel
 import com.makay.browser.browser.InstalledBrowserApp
 import com.makay.browser.browser.InstalledBrowsers
@@ -55,12 +58,12 @@ import com.makay.browser.ui.theme.MakayPrimary
 @Composable
 fun BookmarkTransferSheet(vm: BrowserViewModel) {
     val context = LocalContext.current
-    var modeImport by remember { mutableStateOf(true) }
     var preserveFolders by remember { mutableStateOf(true) }
-    var flatFolder by remember { mutableStateOf("Genel") }
-    var selectedBrowser by remember { mutableStateOf<InstalledBrowserApp?>(null) }
+    var showAdvanced by remember { mutableStateOf(false) }
     var browsers by remember { mutableStateOf<List<InstalledBrowserApp>>(emptyList()) }
-    var pendingExportHtml by remember { mutableStateOf<String?>(null) }
+    var lastBrowserLabel by remember { mutableStateOf("Genel") }
+    val busy by vm.bookmarkTransferBusy.collectAsState()
+    val needFile by vm.bookmarkTransferNeedFile.collectAsState()
 
     LaunchedEffect(Unit) {
         browsers = InstalledBrowsers.list(context)
@@ -79,24 +82,17 @@ fun BookmarkTransferSheet(vm: BrowserViewModel) {
         vm.importBookmarksFromUri(
             uri = uri,
             preserveFolders = preserveFolders,
-            targetFolder = if (preserveFolders) "Genel" else flatFolder.trim().ifBlank { "Genel" }
+            targetFolder = lastBrowserLabel.ifBlank { "Genel" }
         )
     }
 
-    val exportLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("text/html")
-    ) { uri: Uri? ->
-        val html = pendingExportHtml
-        pendingExportHtml = null
-        if (uri == null || html == null) return@rememberLauncherForActivityResult
-        runCatching {
-            context.contentResolver.openOutputStream(uri)?.use { out ->
-                out.write(html.toByteArray(Charsets.UTF_8))
-            }
-            vm.snackMessage("Yer imleri dışa aktarıldı")
-        }.onFailure {
-            vm.snackMessage("Dışa aktarma başarısız")
-        }
+    // Tek tık başarısız olunca bir kez dosya seçici aç
+    LaunchedEffect(needFile) {
+        val label = needFile ?: return@LaunchedEffect
+        if (label.isBlank()) return@LaunchedEffect
+        lastBrowserLabel = label
+        vm.clearBookmarkTransferNeedFile()
+        importLauncher.launch(arrayOf("text/html", "text/*", "application/octet-stream"))
     }
 
     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -105,183 +101,170 @@ fun BookmarkTransferSheet(vm: BrowserViewModel) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Geri")
             }
             Text("Yer imi aktarımı", fontWeight = FontWeight.Bold, fontSize = 20.sp)
+            Spacer(Modifier.weight(1f))
+            if (busy) {
+                CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+            }
         }
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(
-                selected = modeImport,
-                onClick = { modeImport = true },
-                label = { Text("İçe aktar") },
-                leadingIcon = { Icon(Icons.Default.Download, null, Modifier.size(18.dp)) }
-            )
-            FilterChip(
-                selected = !modeImport,
-                onClick = { modeImport = false },
-                label = { Text("Dışa aktar") },
-                leadingIcon = { Icon(Icons.Default.Upload, null, Modifier.size(18.dp)) }
-            )
-        }
-        Spacer(Modifier.height(12.dp))
-        Text("Aktarım biçimi", fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(6.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(
-                selected = preserveFolders,
-                onClick = { preserveFolders = true },
-                label = { Text("Klasör bazlı") },
-                leadingIcon = { Icon(Icons.Default.Folder, null, Modifier.size(18.dp)) }
-            )
-            FilterChip(
-                selected = !preserveFolders,
-                onClick = { preserveFolders = false },
-                label = { Text("Düz aktarım") }
-            )
+
+        Text(
+            "Chrome / Firefox tarzı: kurulu tarayıcıya tek dokunuşla aktarın.",
+            fontSize = 13.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(bottom = 12.dp)
+        )
+
+        // —— Dışa aktar (tek tık) ——
+        Button(
+            onClick = {
+                if (busy) return@Button
+                vm.exportBookmarksOneTap(preserveFolders) { shareUri, _ ->
+                    if (shareUri == null) return@exportBookmarksOneTap
+                    val send = BookmarkExporter.shareIntent(context, shareUri)
+                    context.startActivity(
+                        Intent.createChooser(send, "Yer imlerini tarayıcıya gönder")
+                    )
+                }
+            },
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Icon(Icons.Default.Share, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Dışa aktar — diğer tarayıcıya gönder")
         }
         Text(
-            if (preserveFolders) {
-                if (modeImport) "HTML içindeki klasör yapısı korunur."
-                else "Yer imleri klasörleriyle birlikte HTML olarak kaydedilir."
-            } else {
-                if (modeImport) "Tüm yer imleri tek bir klasöre yazılır."
-                else "Klasörler olmadan düz liste olarak kaydedilir."
-            },
+            "HTML İndirilenler’e kaydedilir ve paylaşım menüsü açılır. Hedef tarayıcıda «İçe aktar» ile açın.",
+            fontSize = 11.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 4.dp, bottom = 16.dp)
+        )
+
+        // —— İçe aktar ——
+        Text("Kurulu tarayıcıdan içe aktar", fontWeight = FontWeight.SemiBold)
+        Text(
+            "İçe aktar’a basın. Mümkünse doğrudan okunur; değilse HTML seçmeniz istenir.",
             fontSize = 12.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 6.dp)
+            modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
         )
-        if (modeImport && !preserveFolders) {
-            Spacer(Modifier.height(8.dp))
-            OutlinedTextField(
-                value = flatFolder,
-                onValueChange = { flatFolder = it },
-                label = { Text("Hedef klasör") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp)
+
+        if (browsers.isEmpty()) {
+            Text(
+                "Başka tarayıcı bulunamadı.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 13.sp
             )
         }
 
-        Spacer(Modifier.height(16.dp))
-        if (modeImport) {
-            Text("Kurulu tarayıcılar", fontWeight = FontWeight.SemiBold)
-            Text(
-                "Kaynak tarayıcıyı seçin, HTML dışa aktarın, ardından dosyayı seçin. Android diğer uygulamaların yer imi veritabanına doğrudan erişime izin vermez.",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
-            )
-            if (browsers.isEmpty()) {
-                Text(
-                    "Başka tarayıcı bulunamadı. Yine de bir HTML yer imi dosyası seçebilirsiniz.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 13.sp
-                )
-            }
-            LazyColumn(Modifier.heightIn(max = 320.dp)) {
-                items(browsers, key = { it.packageName }) { browser ->
-                    BrowserRow(
-                        browser = browser,
-                        selected = selectedBrowser?.packageName == browser.packageName,
-                        onClick = { selectedBrowser = browser }
-                    )
-                    HorizontalDivider()
-                }
-            }
-            selectedBrowser?.let { b ->
-                Spacer(Modifier.height(8.dp))
-                Text(b.exportHint, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (b.canLaunch) {
-                        TextButton(onClick = { InstalledBrowsers.launch(context, b.packageName) }) {
-                            Text("Tarayıcıyı aç")
-                        }
-                    }
-                    TextButton(
-                        onClick = {
-                            if (!preserveFolders && flatFolder.isBlank()) {
-                                flatFolder = b.label
+        LazyColumn(Modifier.heightIn(max = 360.dp)) {
+            items(browsers, key = { it.packageName }) { browser ->
+                BrowserImportRow(
+                    browser = browser,
+                    enabled = !busy,
+                    onImport = {
+                        lastBrowserLabel = browser.label
+                        vm.importBookmarksFromBrowser(
+                            packageName = browser.packageName,
+                            browserLabel = browser.label,
+                            preserveFolders = preserveFolders,
+                            targetFolder = browser.label
+                        )
+                    },
+                    onSend = {
+                        vm.exportBookmarksOneTap(preserveFolders) { shareUri, _ ->
+                            if (shareUri == null) return@exportBookmarksOneTap
+                            val send = BookmarkExporter.shareIntent(context, shareUri)
+                            // Önce doğrudan hedef tarayıcıya; kabul etmezse genel paylaşım
+                            val targeted = Intent(send).setPackage(browser.packageName)
+                            val launched = runCatching {
+                                context.startActivity(targeted)
+                                true
+                            }.getOrDefault(false)
+                            if (!launched) {
+                                context.startActivity(
+                                    Intent.createChooser(send, "${browser.label} — yer imi gönder")
+                                )
                             }
-                            importLauncher.launch(arrayOf("text/html", "text/*", "application/octet-stream"))
                         }
-                    ) { Text("HTML seç ve aktar") }
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            TextButton(
-                onClick = {
-                    importLauncher.launch(arrayOf("text/html", "text/*", "application/octet-stream"))
-                },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("HTML dosyasından içe aktar")
-            }
-        } else {
-            Text(
-                "Makay Browser yer imlerini Netscape HTML formatında kaydeder. Diğer tarayıcılarda «Yer imlerini içe aktar» ile açabilirsiniz.",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(12.dp))
-            TextButton(
-                onClick = {
-                    vm.buildBookmarkExportHtml(preserveFolders) { html ->
-                        if (html == null) return@buildBookmarkExportHtml
-                        pendingExportHtml = html
-                        exportLauncher.launch("makay-bookmarks.html")
                     }
-                }
-            ) {
-                Text("HTML olarak kaydet")
-            }
-            TextButton(
-                onClick = {
-                    vm.buildBookmarkExportHtml(preserveFolders) { html ->
-                        if (html == null) return@buildBookmarkExportHtml
-                        val send = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/html"
-                            putExtra(Intent.EXTRA_SUBJECT, "Makay Browser yer imleri")
-                            putExtra(Intent.EXTRA_TEXT, html)
-                        }
-                        context.startActivity(Intent.createChooser(send, "Yer imlerini paylaş"))
-                    }
-                }
-            ) {
-                Text("Paylaş")
+                )
+                HorizontalDivider()
             }
         }
+
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(
+            onClick = {
+                vm.clearBookmarkTransferNeedFile()
+                importLauncher.launch(arrayOf("text/html", "text/*", "application/octet-stream"))
+            },
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Icon(Icons.Default.FileOpen, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("HTML dosyasından içe aktar")
+        }
+
+        TextButton(onClick = { showAdvanced = !showAdvanced }) {
+            Text(if (showAdvanced) "Seçenekleri gizle" else "Klasör seçenekleri")
+        }
+        if (showAdvanced) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = preserveFolders,
+                    onClick = { preserveFolders = true },
+                    label = { Text("Klasörleri koru") },
+                    leadingIcon = { Icon(Icons.Default.Folder, null, Modifier.size(18.dp)) }
+                )
+                FilterChip(
+                    selected = !preserveFolders,
+                    onClick = { preserveFolders = false },
+                    label = { Text("Düz aktar") },
+                    leadingIcon = { Icon(Icons.Default.Upload, null, Modifier.size(18.dp)) }
+                )
+            }
+        }
+        Spacer(Modifier.height(12.dp))
     }
 }
 
 @Composable
-private fun BrowserRow(
+private fun BrowserImportRow(
     browser: InstalledBrowserApp,
-    selected: Boolean,
-    onClick: () -> Unit
+    enabled: Boolean,
+    onImport: () -> Unit,
+    onSend: () -> Unit
 ) {
     Row(
         Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(vertical = 10.dp),
+            .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         BrowserIcon(browser.icon)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
+            Text(browser.label, fontWeight = FontWeight.SemiBold)
             Text(
-                browser.label,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) MakayPrimary else MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                browser.packageName,
-                fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
+                "Tek dokunuş",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        if (selected) {
-            Text("Seçili", fontSize = 12.sp, color = MakayPrimary)
+        TextButton(onClick = onSend, enabled = enabled) {
+            Text("Gönder")
+        }
+        Button(
+            onClick = onImport,
+            enabled = enabled,
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                horizontal = 14.dp,
+                vertical = 8.dp
+            )
+        ) {
+            Text("İçe aktar")
         }
     }
 }
