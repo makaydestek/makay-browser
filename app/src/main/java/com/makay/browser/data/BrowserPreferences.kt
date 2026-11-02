@@ -15,11 +15,11 @@ enum class SearchEngine(val label: String, val queryUrl: String) {
 }
 
 /** Samsung Smart Anti-Tracking benzeri seviyeler */
-enum class TrackingProtection(val label: String) {
-    OFF("Kapalı"),
-    BASIC("Temel"),
-    BALANCED("Dengeli"),
-    STRICT("Sıkı")
+enum class TrackingProtection(val label: String, val summary: String) {
+    OFF("Kapalı", "Engelleme yok. Üçüncü taraf çerezler açık."),
+    BASIC("Temel", "Bilinen reklam ağları engellenir. Çerezler açık."),
+    BALANCED("Dengeli", "Reklam ve izleyiciler engellenir. Üçüncü taraf çerezler kapalı."),
+    STRICT("Sıkı", "Dengeli listeye ek olarak parmak izi ve oturum kaydı alan adları. Üçüncü taraf çerezler kapalı.")
 }
 
 class BrowserPreferences private constructor(context: Context) {
@@ -109,6 +109,13 @@ class BrowserPreferences private constructor(context: Context) {
     private val _dataSaver = MutableStateFlow(prefs.getBoolean("data_saver", false))
     val dataSaver: StateFlow<Boolean> = _dataSaver.asStateFlow()
 
+    /** Açıkken ev düğmesi URL yerine boş hızlı erişim ızgarasını açar. */
+    private val _quickAccessHome = MutableStateFlow(prefs.getBoolean("qa_home", false))
+    val quickAccessHome: StateFlow<Boolean> = _quickAccessHome.asStateFlow()
+
+    private val _bookmarkBar = MutableStateFlow(prefs.getBoolean("bookmark_bar", false))
+    val bookmarkBar: StateFlow<Boolean> = _bookmarkBar.asStateFlow()
+
     fun setSearchEngine(engine: SearchEngine) {
         prefs.edit().putString("search_engine", engine.name).apply()
         _searchEngine.value = engine
@@ -165,6 +172,8 @@ class BrowserPreferences private constructor(context: Context) {
     fun setAccountEmail(v: String) { prefs.edit().putString("account_email", v).apply(); _accountEmail.value = v }
     fun setSyncEnabled(v: Boolean) { prefs.edit().putBoolean("sync_enabled", v).apply(); _syncEnabled.value = v }
     fun setDataSaver(v: Boolean) { prefs.edit().putBoolean("data_saver", v).apply(); _dataSaver.value = v }
+    fun setQuickAccessHome(v: Boolean) { prefs.edit().putBoolean("qa_home", v).apply(); _quickAccessHome.value = v }
+    fun setBookmarkBar(v: Boolean) { prefs.edit().putBoolean("bookmark_bar", v).apply(); _bookmarkBar.value = v }
 
     fun hasSecretPassword(): Boolean = !prefs.getString("secret_pin", null).isNullOrBlank()
     fun setSecretPassword(pin: String) { prefs.edit().putString("secret_pin", pin).apply() }
@@ -193,7 +202,8 @@ class BrowserPreferences private constructor(context: Context) {
 
     companion object {
         const val DEFAULT_HOME = "https://www.google.com/"
-        const val DEFAULT_MENU = "bookmarks,history,downloads,extensions,reader,find,share,desktop,secret,settings,assist"
+        const val DEFAULT_MENU =
+            "bookmarks,history,downloads,secret,bookmark,share,copy,quick,desktop,reader,find,translate,video,qr,passwords,extensions,settings"
         const val DEFAULT_EXTENSIONS =
             """[{"id":"adblock","name":"Reklam Engelleyici","enabled":true,"type":"content_blocker"},{"id":"translate","name":"Çevirmen","enabled":true,"type":"translate"},{"id":"dark","name":"Koyu Tema Zorla","enabled":false,"type":"dark"},{"id":"shopping","name":"Akıllı Alışveriş","enabled":false,"type":"shopping"}]"""
 

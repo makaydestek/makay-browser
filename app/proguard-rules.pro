@@ -55,6 +55,9 @@
 # WebView JS bridge güvenliği — public WebView sınıflarını koru
 -keepclassmembers class * extends android.webkit.WebViewClient { public *; }
 -keepclassmembers class * extends android.webkit.WebChromeClient { public *; }
+-keepclassmembers class com.makay.browser.browser.MakayJsBridge {
+    @android.webkit.JavascriptInterface <methods>;
+}
 
 # Compose
 -dontwarn androidx.compose.**

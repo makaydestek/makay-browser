@@ -32,6 +32,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -51,11 +53,17 @@ data class ExtensionItem(
 enum class BrowserSheet {
     None, Tabs, Menu, Bookmarks, History, Downloads, Settings,
     Extensions, Assist, Find, QrInfo, SavedPages, TabGroups, Account, Privacy,
-    Passwords, Vpn, PrivacyPolicy, SiteInfo
+    Passwords, Vpn, PrivacyPolicy, SiteInfo, MenuCustomize
 }
 
 data class PasswordOffer(
     val credentials: List<SavedCredential>
+)
+
+data class PasswordSaveOffer(
+    val host: String,
+    val username: String,
+    val password: String
 )
 
 data class LinkContext(
@@ -85,6 +93,8 @@ data class BrowserUiState(
     val linkContext: LinkContext? = null,
     val focusOmniboxToken: Long = 0,
     val passwordOffer: PasswordOffer? = null,
+    val passwordSave: PasswordSaveOffer? = null,
+    val siteCertificate: SiteCertificateInfo? = null,
     val scrollY: Int = 0,
     val pendingScroll: String? = null
 )
@@ -126,9 +136,13 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val secretBookmarks = db.bookmarks().observe(true)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-    val history = db.history().observeRecent(
-        System.currentTimeMillis() - prefs.historyDays.value * 86_400_000L
-    ).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    private val historyQuery = MutableStateFlow("")
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val history = historyQuery.flatMapLatest { q ->
+        val since = System.currentTimeMillis() - prefs.historyDays.value * 86_400_000L
+        if (q.isBlank()) db.history().observeRecent(since)
+        else db.history().search(q.trim())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val quickAccess = db.quickAccess().observe()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val downloads = db.downloads().observe()
@@ -144,6 +158,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             val cutoff = System.currentTimeMillis() - prefs.historyDays.value * 86_400_000L
             db.history().pruneOlderThan(cutoff)
             seedQuickAccessIfEmpty()
+            ensureQuickAccessPositions()
         }
         if (prefs.secretStay.value && !prefs.hasSecretPassword()) {
             _ui.update { it.copy(secretMode = true) }
@@ -153,13 +168,17 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     private fun homeUrl(): String =
         prefs.homePage.value.ifBlank { BrowserPreferences.DEFAULT_HOME }
 
+    /** Hızlı erişim ana sayfası açıksa boş ızgara, değilse kayıtlı URL. */
+    private fun startUrl(): String =
+        if (prefs.quickAccessHome.value) "" else homeUrl()
+
     private fun homeTab(secret: Boolean = false): BrowserTab {
-        val url = homeUrl()
+        val url = startUrl()
         return BrowserTab(
             url = url,
-            title = "Ana sayfa",
+            title = if (url.isBlank()) "Hızlı erişim" else "Ana sayfa",
             isSecret = secret,
-            isLoading = true
+            isLoading = url.isNotBlank()
         )
     }
 
@@ -184,11 +203,16 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun goHome() {
-        val home = homeUrl()
+        val home = startUrl()
         _ui.update { state ->
             val tabs = state.tabs.map { t ->
                 if (t.id == state.activeTabId) {
-                    t.copy(url = home, isLoading = true, progress = 0, title = "Ana sayfa")
+                    t.copy(
+                        url = home,
+                        isLoading = home.isNotBlank(),
+                        progress = 0,
+                        title = if (home.isBlank()) "Hızlı erişim" else "Ana sayfa"
+                    )
                 } else t
             }
             state.copy(
@@ -200,6 +224,12 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 webReloadToken = System.currentTimeMillis()
             )
         }
+    }
+
+    fun newHomeTab() = newTab(startUrl(), secret = _ui.value.secretMode)
+
+    fun setHistoryQuery(q: String) {
+        historyQuery.value = q
     }
 
     fun setHomePage(url: String) {
@@ -295,13 +325,17 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun shareDownload(item: com.makay.browser.data.db.DownloadEntity): Intent? {
         val id = downloadHelper.parseSystemId(item.status) ?: return null
         val uri = downloadHelper.openDownload(id) ?: return null
+        val mime = java.net.URLConnection.guessContentTypeFromName(item.fileName) ?: "*/*"
         return Intent(Intent.ACTION_SEND).apply {
-            type = "*/*"
+            type = mime
             putExtra(Intent.EXTRA_STREAM, uri)
             putExtra(Intent.EXTRA_SUBJECT, item.fileName)
+            clipData = android.content.ClipData.newRawUri(item.fileName, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
     }
+
+    fun snackMessage(msg: String) = snack(msg)
 
     fun deleteQuickAccess(item: com.makay.browser.data.db.QuickAccessEntity) {
         viewModelScope.launch(Dispatchers.IO) {
@@ -322,6 +356,55 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun addQuickAccess(title: String, url: String) {
+        val normalized = UrlUtils.normalizeInput(url, prefs.searchEngine.value)
+        if (!UrlUtils.isHttp(normalized)) {
+            snack("Geçerli bir adres girin")
+            return
+        }
+        val name = title.trim().ifBlank { UrlUtils.displayHost(normalized) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val existing = db.quickAccess().findByUrl(normalized)
+            if (existing != null) {
+                db.quickAccess().update(existing.copy(title = name))
+            } else {
+                val pos = db.quickAccess().maxPosition() + 1
+                db.quickAccess().upsert(
+                    QuickAccessEntity(title = name, url = normalized, position = pos)
+                )
+            }
+            snack("Hızlı erişime eklendi")
+        }
+    }
+
+    fun updateQuickAccess(item: QuickAccessEntity, title: String, url: String) {
+        val normalized = UrlUtils.normalizeInput(url, prefs.searchEngine.value)
+        if (!UrlUtils.isHttp(normalized)) {
+            snack("Geçerli bir adres girin")
+            return
+        }
+        val name = title.trim().ifBlank { UrlUtils.displayHost(normalized) }
+        viewModelScope.launch(Dispatchers.IO) {
+            db.quickAccess().update(item.copy(title = name, url = normalized))
+            snack("Hızlı erişim güncellendi")
+        }
+    }
+
+    fun moveQuickAccess(item: QuickAccessEntity, delta: Int) {
+        if (delta == 0) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val list = db.quickAccess().listAll().toMutableList()
+            val from = list.indexOfFirst { it.id == item.id }
+            val to = from + delta
+            if (from < 0 || to !in list.indices) return@launch
+            val moved = list.removeAt(from)
+            list.add(to, moved)
+            list.forEachIndexed { index, entry ->
+                db.quickAccess().update(entry.copy(position = index))
+            }
+        }
+    }
+
     fun onScrollY(y: Int) {
         if (kotlin.math.abs(y - _ui.value.scrollY) > 24) {
             _ui.update { it.copy(scrollY = y.coerceAtLeast(0)) }
@@ -333,6 +416,37 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun consumePendingScroll() = _ui.update { it.copy(pendingScroll = null) }
 
     fun dismissPasswordOffer() = _ui.update { it.copy(passwordOffer = null) }
+    fun dismissPasswordSave() = _ui.update { it.copy(passwordSave = null) }
+
+    fun onPasswordFieldFocused() {
+        if (_ui.value.secretMode) return
+        if (_ui.value.passwordOffer != null || _ui.value.passwordSave != null) return
+        offerPasswordsIfAny()
+    }
+
+    fun onLoginCaptured(json: String) {
+        if (_ui.value.secretMode) return
+        val obj = runCatching { JSONObject(json) }.getOrNull() ?: return
+        val user = obj.optString("u").trim()
+        val pass = obj.optString("p")
+        if (pass.isEmpty()) return
+        val page = activeTab()?.url.orEmpty()
+        if (!UrlUtils.isHttp(page)) return
+        val host = UrlUtils.displayHost(page).ifBlank { return }
+        val already = passwordVault.findForUrl(page).any {
+            it.username.equals(user, true) && it.password == pass
+        }
+        if (already) return
+        val current = _ui.value.passwordSave
+        if (current != null && current.host == host && current.username == user && current.password == pass) return
+        _ui.update { it.copy(passwordSave = PasswordSaveOffer(host, user, pass), passwordOffer = null) }
+    }
+
+    fun confirmPasswordSave() {
+        val offer = _ui.value.passwordSave ?: return
+        _ui.update { it.copy(passwordSave = null) }
+        savePassword(offer.host, offer.username, offer.password)
+    }
 
     fun offerPasswordsIfAny() {
         if (_ui.value.secretMode) return
@@ -342,14 +456,23 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun fillPassword(cred: SavedCredential) {
-        val user = cred.username.replace("\\", "\\\\").replace("'", "\\'")
-        val pass = cred.password.replace("\\", "\\\\").replace("'", "\\'")
+        val userLit = JSONObject.quote(cred.username)
+        val passLit = JSONObject.quote(cred.password)
         val js = """
             (function(){
-              var u=document.querySelector('input[type=email],input[type=text],input[name*=user i],input[name*=email i],input[autocomplete=username]');
+              var user = $userLit;
+              var pass = $passLit;
+              function setVal(el, v){
+                if(!el) return;
+                el.focus();
+                el.value = v;
+                el.dispatchEvent(new Event('input',{bubbles:true}));
+                el.dispatchEvent(new Event('change',{bubbles:true}));
+              }
+              var u=document.querySelector('input[type=email],input[type=text],input[name*=user i],input[name*=mail i],input[autocomplete=username]');
               var p=document.querySelector('input[type=password]');
-              if(u){ u.value='$user'; u.dispatchEvent(new Event('input',{bubbles:true})); }
-              if(p){ p.value='$pass'; p.dispatchEvent(new Event('input',{bubbles:true})); }
+              setVal(u, user);
+              setVal(p, pass);
               return (u||p) ? 'ok' : 'none';
             })();
         """.trimIndent()
@@ -514,7 +637,11 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     fun onPageStarted(url: String) {
         patchActive { it.copy(url = url, isLoading = true, progress = 0, title = it.title) }
-        _ui.update { it.copy(addressText = url) }
+        _ui.update { it.copy(addressText = url, scrollY = 0, siteCertificate = null) }
+    }
+
+    fun onSiteCertificate(info: SiteCertificateInfo?) {
+        _ui.update { it.copy(siteCertificate = info) }
     }
 
     fun onProgress(p: Int) = patchActive { it.copy(progress = p) }
@@ -666,6 +793,41 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun saveBookmarkToFolder(folder: String) {
+        val tab = activeTab() ?: return
+        if (!UrlUtils.isHttp(tab.url)) {
+            snack("Bu sayfa yer imine eklenemez")
+            return
+        }
+        val name = folder.trim().ifBlank { "Genel" }
+        viewModelScope.launch(Dispatchers.IO) {
+            val secret = _ui.value.secretMode
+            val existing = db.bookmarks().find(tab.url, secret)
+            if (existing != null) {
+                db.bookmarks().setFolder(existing.id, name)
+                snack("Klasör güncellendi")
+            } else {
+                db.bookmarks().upsert(
+                    BookmarkEntity(
+                        title = tab.title.ifBlank { UrlUtils.displayHost(tab.url) },
+                        url = tab.url,
+                        folder = name,
+                        secretOnly = secret
+                    )
+                )
+                snack("Yer imi eklendi")
+            }
+        }
+    }
+
+    fun moveBookmark(item: BookmarkEntity, folder: String) {
+        val name = folder.trim().ifBlank { "Genel" }
+        viewModelScope.launch(Dispatchers.IO) {
+            db.bookmarks().setFolder(item.id, name)
+            snack("Yer imi taşındı")
+        }
+    }
+
     fun deleteBookmark(item: BookmarkEntity) {
         viewModelScope.launch(Dispatchers.IO) { db.bookmarks().delete(item) }
     }
@@ -683,7 +845,14 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     fun pinQuickAccess(item: QuickAccessEntity) {
         viewModelScope.launch(Dispatchers.IO) {
-            db.quickAccess().update(item.copy(pinned = !item.pinned))
+            val list = db.quickAccess().listAll().toMutableList()
+            val current = list.find { it.id == item.id } ?: item
+            list.removeAll { it.id == item.id }
+            val updated = current.copy(pinned = !current.pinned)
+            if (updated.pinned) list.add(0, updated) else list.add(updated)
+            list.forEachIndexed { index, entry ->
+                db.quickAccess().update(entry.copy(position = index))
+            }
         }
     }
 
@@ -910,13 +1079,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     fun reload() = _ui.update { it.copy(webReloadToken = System.currentTimeMillis(), pendingLoadUrl = activeTab()?.url) }
 
-    fun shouldBlockRequest(url: String): Boolean {
-        val level = prefs.trackingProtection.value
-        val blockAds = level != TrackingProtection.OFF && prefs.adBlock.value
-        val blockTrackers = (level == TrackingProtection.BALANCED || level == TrackingProtection.STRICT) &&
-            prefs.trackerBlock.value
-        return adBlock.shouldBlock(url, blockAds, blockTrackers)
-    }
+    fun shouldBlockRequest(url: String): Boolean =
+        adBlock.shouldBlock(url, prefs.trackingProtection.value)
 
     private fun injectPageHelpers() {
         val scripts = buildString {
@@ -951,8 +1115,19 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                     lastVisit = System.currentTimeMillis()
                 )
             )
-        } else {
-            db.quickAccess().upsert(QuickAccessEntity(title = title, url = url))
+            } else {
+            val pos = db.quickAccess().maxPosition() + 1
+            db.quickAccess().upsert(QuickAccessEntity(title = title, url = url, position = pos))
+        }
+    }
+
+    private suspend fun ensureQuickAccessPositions() {
+        val list = db.quickAccess().listAll()
+        if (list.isEmpty()) return
+        val unique = list.map { it.position }.distinct().size == list.size
+        if (unique && list.first().position == 0) return
+        list.forEachIndexed { index, item ->
+            if (item.position != index) db.quickAccess().update(item.copy(position = index))
         }
     }
 
@@ -968,9 +1143,11 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 "GitHub" to "https://github.com",
                 "Makay" to "https://github.com/makaydestek"
             )
-            defaults.forEach { (t, u) ->
+            defaults.forEachIndexed { index, (t, u) ->
                 if (db.quickAccess().findByUrl(u) == null) {
-                    db.quickAccess().upsert(QuickAccessEntity(title = t, url = u, pinned = true))
+                    db.quickAccess().upsert(
+                        QuickAccessEntity(title = t, url = u, pinned = true, position = index)
+                    )
                 }
             }
         }

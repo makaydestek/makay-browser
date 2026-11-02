@@ -12,7 +12,10 @@ import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -30,6 +33,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import kotlin.math.abs
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -88,6 +92,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
@@ -103,6 +108,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -111,6 +117,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -132,6 +139,8 @@ import com.makay.browser.browser.BrowserViewModel
 import com.makay.browser.browser.DefaultBrowserHelper
 import com.makay.browser.browser.UrlUtils
 import com.makay.browser.data.SearchEngine
+import com.makay.browser.data.db.BookmarkEntity
+import com.makay.browser.data.db.QuickAccessEntity
 import com.makay.browser.data.TrackingProtection
 import com.makay.browser.ui.theme.MakayPrimary
 import com.makay.browser.ui.theme.ThemeMode
@@ -147,12 +156,15 @@ fun BrowserApp(viewModel: BrowserViewModel) {
     val blockPopups by viewModel.prefs.blockPopups.collectAsState()
     val desktop by viewModel.prefs.desktopMode.collectAsState()
     val quickAccess by viewModel.quickAccess.collectAsState()
-    val bookmarks by viewModel.bookmarks.collectAsState()
+    val normalBookmarks by viewModel.bookmarks.collectAsState()
+    val secretBookmarks by viewModel.secretBookmarks.collectAsState()
+    val bookmarks = if (ui.secretMode) secretBookmarks else normalBookmarks
     val history by viewModel.history.collectAsState()
+    val menuOrder by viewModel.prefs.menuOrder.collectAsState()
+    val quickAccessHome by viewModel.prefs.quickAccessHome.collectAsState()
+    val showBookmarkBar by viewModel.prefs.bookmarkBar.collectAsState()
     val downloads by viewModel.downloads.collectAsState()
     val themeMode by viewModel.themeRepo.themeMode.collectAsState()
-    val adBlock by viewModel.prefs.adBlock.collectAsState()
-    val trackerBlock by viewModel.prefs.trackerBlock.collectAsState()
     val trackingProtection by viewModel.prefs.trackingProtection.collectAsState()
     val safeBrowsing by viewModel.prefs.safeBrowsing.collectAsState()
     val vpnEnabled by viewModel.prefs.vpnEnabled.collectAsState()
@@ -307,6 +319,10 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                 onOpenSiteInfo = { viewModel.openSheet(BrowserSheet.SiteInfo) }
             )
 
+            if (showBookmarkBar && bookmarks.isNotEmpty()) {
+                BookmarkStrip(bookmarks) { viewModel.openBookmark(it) }
+            }
+
             if (ui.findBarVisible) {
                 FindBar(
                     query = findText.ifBlank { ui.findQuery },
@@ -372,7 +388,10 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                             onOpen = viewModel::openQuickAccess,
                             onSearch = viewModel::submitAddress,
                             onPin = viewModel::pinQuickAccess,
-                            onDelete = viewModel::deleteQuickAccess
+                            onDelete = viewModel::deleteQuickAccess,
+                            onAdd = viewModel::addQuickAccess,
+                            onUpdate = viewModel::updateQuickAccess,
+                            onMove = viewModel::moveQuickAccess
                         )
                     } else {
                         PullToRefreshBox(
@@ -451,7 +470,7 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                 onHomeLong = viewModel::focusOmnibox,
                 onBookmarks = { viewModel.openSheet(BrowserSheet.Bookmarks) },
                 onTabs = { viewModel.openSheet(BrowserSheet.Tabs) },
-                onTabsLong = { viewModel.newTab(homePage) },
+                onTabsLong = { viewModel.newHomeTab() },
                 onMenu = { viewModel.openSheet(BrowserSheet.Menu) },
                 onMenuLong = { viewModel.openSheet(BrowserSheet.Settings) },
                 onSwipeTabs = viewModel::selectAdjacentTab
@@ -465,7 +484,10 @@ fun BrowserApp(viewModel: BrowserViewModel) {
             ) {
                 when (ui.sheet) {
                     BrowserSheet.Tabs -> TabsSheet(viewModel, ui.tabs, ui.activeTabId, ui.secretMode)
-                    BrowserSheet.Menu -> MenuSheet(viewModel) {
+                    BrowserSheet.Menu -> MenuSheet(
+                        tools = orderedMenu(menuOrder),
+                        onCustomize = { viewModel.openSheet(BrowserSheet.MenuCustomize) }
+                    ) {
                         when (it) {
                             "bookmarks" -> viewModel.openSheet(BrowserSheet.Bookmarks)
                             "history" -> viewModel.openSheet(BrowserSheet.History)
@@ -505,9 +527,7 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                             "privacy_policy" -> viewModel.openSheet(BrowserSheet.PrivacyPolicy)
                         }
                     }
-                    BrowserSheet.Bookmarks -> ListSheet("Yer imleri", bookmarks.map { it.title to it.url }) {
-                        val b = bookmarks[it]; viewModel.openBookmark(b)
-                    }
+                    BrowserSheet.Bookmarks -> BookmarksSheet(viewModel, bookmarks)
                     BrowserSheet.History -> Column(Modifier.padding(16.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("Geçmiş", fontWeight = FontWeight.Bold, fontSize = 20.sp)
@@ -515,21 +535,23 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                         }
                         OutlinedTextField(
                             value = historyQuery,
-                            onValueChange = { historyQuery = it },
+                            onValueChange = {
+                                historyQuery = it
+                                viewModel.setHistoryQuery(it)
+                            },
                             modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                             singleLine = true,
                             placeholder = { Text("Geçmişte ara") },
                             leadingIcon = { Icon(Icons.Default.Search, null) }
                         )
-                        val filtered = remember(history, historyQuery) {
-                            if (historyQuery.isBlank()) history
-                            else history.filter {
-                                it.title.contains(historyQuery, true) ||
-                                    it.url.contains(historyQuery, true)
-                            }
+                        if (history.isEmpty()) {
+                            Text(
+                                if (historyQuery.isBlank()) "Geçmiş boş" else "Sonuç yok",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                         LazyColumn {
-                            items(filtered, key = { it.id }) { h ->
+                            items(history, key = { it.id }) { h ->
                                 ListRow(h.title, h.url) { viewModel.openHistoryItem(h) }
                             }
                         }
@@ -554,9 +576,12 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                                         )
                                     }
                                     IconButton(onClick = {
-                                        viewModel.shareDownload(d)?.let {
-                                            context.startActivity(Intent.createChooser(it, "Paylaş"))
-                                        } ?: viewModel.openDownload(d)
+                                        val send = viewModel.shareDownload(d)
+                                        if (send != null) {
+                                            context.startActivity(Intent.createChooser(send, "Paylaş"))
+                                        } else {
+                                            viewModel.snackMessage("Dosya henüz paylaşılamıyor")
+                                        }
                                     }) {
                                         Icon(Icons.Default.Share, contentDescription = "Paylaş")
                                     }
@@ -578,6 +603,13 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                             else "Yerel / özel sayfa",
                             color = if (tab.url.startsWith("https://", true)) MakayPrimary else MaterialTheme.colorScheme.error
                         )
+                        ui.siteCertificate?.let { cert ->
+                            Spacer(Modifier.height(12.dp))
+                            Text("Sertifika", fontWeight = FontWeight.SemiBold)
+                            Text("Konu: ${cert.subject}", fontSize = 13.sp)
+                            Text("Veren: ${cert.issuer}", fontSize = 13.sp)
+                            Text("Geçerlilik: ${cert.validFrom} – ${cert.validUntil}", fontSize = 13.sp)
+                        }
                         Spacer(Modifier.height(8.dp))
                         Text("${ui.adsBlocked} reklam · ${ui.trackersBlocked} izleyici engellendi", fontSize = 13.sp)
                         Spacer(Modifier.height(16.dp))
@@ -595,8 +627,8 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                         themeMode = themeMode,
                         searchEngine = searchEngine,
                         homePage = homePage,
-                        adBlock = adBlock,
-                        trackerBlock = trackerBlock,
+                        quickAccessHome = quickAccessHome,
+                        bookmarkBar = showBookmarkBar,
                         trackingProtection = trackingProtection,
                         safeBrowsing = safeBrowsing,
                         videoAssist = videoAssist,
@@ -618,8 +650,9 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                             viewModel.goHome()
                             viewModel.closeSheet()
                         },
-                        onAd = { viewModel.prefs.setAdBlock(it) },
-                        onTracker = { viewModel.prefs.setTrackerBlock(it) },
+                        onQuickAccessHome = { viewModel.prefs.setQuickAccessHome(it) },
+                        onBookmarkBar = { viewModel.prefs.setBookmarkBar(it) },
+                        onEditMenu = { viewModel.openSheet(BrowserSheet.MenuCustomize) },
                         onTracking = { viewModel.prefs.setTrackingProtection(it) },
                         onSafe = { viewModel.prefs.setSafeBrowsing(it) },
                         onVideo = { viewModel.prefs.setVideoAssistant(it) },
@@ -656,6 +689,9 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                         onOpenPrivacyPolicy = { viewModel.openSheet(BrowserSheet.PrivacyPolicy) },
                         onOpenVideoPip = { viewModel.openVideoPip() }
                     )
+                    BrowserSheet.MenuCustomize -> MenuCustomizeSheet(menuOrder) {
+                        viewModel.prefs.setMenuOrder(it)
+                    }
                     BrowserSheet.Extensions -> ExtensionsSheet(viewModel)
                     BrowserSheet.Assist -> Column(Modifier.padding(16.dp)) {
                         Text("Makay Asistan", fontWeight = FontWeight.Bold, fontSize = 20.sp)
@@ -734,8 +770,8 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                         Text("Gizlilik panosu", fontWeight = FontWeight.Bold, fontSize = 20.sp)
                         Text("Engellenen reklam: ${ui.adsBlocked}")
                         Text("Engellenen izleyici: ${ui.trackersBlocked}")
-                        SwitchRow("Reklam engelleme", adBlock) { viewModel.prefs.setAdBlock(it) }
-                        SwitchRow("İzleme engelleme", trackerBlock) { viewModel.prefs.setTrackerBlock(it) }
+                        Spacer(Modifier.height(8.dp))
+                        TrackingLevelPicker(trackingProtection) { viewModel.prefs.setTrackingProtection(it) }
                         SwitchRow("Korumalı tarama", safeBrowsing) { viewModel.prefs.setSafeBrowsing(it) }
                         SwitchRow("Gizli modda kal", secretStay) {
                             viewModel.prefs.setSecretStay(it)
@@ -846,6 +882,24 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                 text = { Text("Sertifika doğrulanamadı. Bağlantı iptal edildi.\n$u") },
                 confirmButton = {
                     TextButton(onClick = viewModel::dismissSsl) { Text("Tamam") }
+                }
+            )
+        }
+
+        ui.passwordSave?.let { offer ->
+            AlertDialog(
+                onDismissRequest = viewModel::dismissPasswordSave,
+                title = { Text("Şifre kaydedilsin mi?") },
+                text = {
+                    Text(
+                        "${offer.host}\n${offer.username.ifBlank { "Kullanıcı adı yok" }}\nYalnızca bu cihazda şifreli saklanır."
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = viewModel::confirmPasswordSave) { Text("Kaydet") }
+                },
+                dismissButton = {
+                    TextButton(onClick = viewModel::dismissPasswordSave) { Text("Hayır") }
                 }
             )
         }
@@ -1048,18 +1102,21 @@ private fun TopAddressBar(
                                 modifier = Modifier.size(20.dp)
                             )
                         }
-                        Icon(
-                            when {
-                                secret -> Icons.Default.Shield
-                                isSecure -> Icons.Default.Lock
-                                else -> Icons.Default.Search
-                            },
-                            contentDescription = "Site bilgisi",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier
-                                .size(16.dp)
-                                .clickable(onClick = onOpenSiteInfo)
-                        )
+                        IconButton(
+                            onClick = onOpenSiteInfo,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                when {
+                                    secret -> Icons.Default.Shield
+                                    isSecure -> Icons.Default.Lock
+                                    else -> Icons.Default.Search
+                                },
+                                contentDescription = "Site bilgisi",
+                                tint = if (isSecure) MakayPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                 },
                 trailingIcon = {
@@ -1218,12 +1275,20 @@ private fun QuickAccessHome(
     secret: Boolean,
     ads: Long,
     trackers: Long,
-    onOpen: (com.makay.browser.data.db.QuickAccessEntity) -> Unit,
+    onOpen: (QuickAccessEntity) -> Unit,
     onSearch: (String) -> Unit,
-    onPin: (com.makay.browser.data.db.QuickAccessEntity) -> Unit = {},
-    onDelete: (com.makay.browser.data.db.QuickAccessEntity) -> Unit = {}
+    onPin: (QuickAccessEntity) -> Unit = {},
+    onDelete: (QuickAccessEntity) -> Unit = {},
+    onAdd: (String, String) -> Unit = { _, _ -> },
+    onUpdate: (QuickAccessEntity, String, String) -> Unit = { _, _, _ -> },
+    onMove: (QuickAccessEntity, Int) -> Unit = { _, _ -> }
 ) {
     var q by remember { mutableStateOf("") }
+    var actionsFor by remember { mutableStateOf<QuickAccessEntity?>(null) }
+    var editor by remember { mutableStateOf<QuickAccessEntity?>(null) }
+    var adding by remember { mutableStateOf(false) }
+    var draftTitle by remember { mutableStateOf("") }
+    var draftUrl by remember { mutableStateOf("") }
     Column(
         Modifier
             .fillMaxSize()
@@ -1283,7 +1348,18 @@ private fun QuickAccessHome(
             }
         }
         Spacer(Modifier.height(20.dp))
-        Text("Hızlı erişim", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Hızlı erişim", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            TextButton(onClick = {
+                draftTitle = ""
+                draftUrl = ""
+                adding = true
+            }) { Text("Ekle") }
+        }
         Spacer(Modifier.height(10.dp))
         LazyVerticalGrid(
             columns = GridCells.Fixed(4),
@@ -1297,9 +1373,7 @@ private fun QuickAccessHome(
                         .clip(RoundedCornerShape(12.dp))
                         .combinedClickable(
                             onClick = { onOpen(item) },
-                            onLongClick = {
-                                if (item.pinned) onDelete(item) else onPin(item)
-                            }
+                            onLongClick = { actionsFor = item }
                         )
                         .padding(6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
@@ -1329,10 +1403,73 @@ private fun QuickAccessHome(
             }
         }
         Text(
-            "Uzun bas: sabitle / kaldır",
+            "Uzun bas: sabitle, sırala, düzenle veya kaldır",
             fontSize = 11.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 8.dp)
+        )
+    }
+
+    actionsFor?.let { item ->
+        AlertDialog(
+            onDismissRequest = { actionsFor = null },
+            title = { Text(item.title) },
+            text = { Text(item.url, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+            confirmButton = {},
+            dismissButton = {
+                Column {
+                    TextButton(onClick = { onPin(item); actionsFor = null }) {
+                        Text(if (item.pinned) "Sabitlemeyi kaldır" else "Sabitle")
+                    }
+                    TextButton(onClick = { onMove(item, -1); actionsFor = null }) { Text("Yukarı") }
+                    TextButton(onClick = { onMove(item, 1); actionsFor = null }) { Text("Aşağı") }
+                    TextButton(onClick = {
+                        draftTitle = item.title
+                        draftUrl = item.url
+                        editor = item
+                        actionsFor = null
+                    }) { Text("Düzenle") }
+                    TextButton(onClick = { onDelete(item); actionsFor = null }) { Text("Kaldır") }
+                    TextButton(onClick = { actionsFor = null }) { Text("Kapat") }
+                }
+            }
+        )
+    }
+
+    if (adding || editor != null) {
+        AlertDialog(
+            onDismissRequest = { adding = false; editor = null },
+            title = { Text(if (editor != null) "Hızlı erişimi düzenle" else "Hızlı erişim ekle") },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = draftTitle,
+                        onValueChange = { draftTitle = it },
+                        label = { Text("Ad") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = draftUrl,
+                        onValueChange = { draftUrl = it },
+                        label = { Text("Adres") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val editing = editor
+                    if (editing != null) onUpdate(editing, draftTitle, draftUrl)
+                    else onAdd(draftTitle, draftUrl)
+                    adding = false
+                    editor = null
+                }) { Text("Kaydet") }
+            },
+            dismissButton = {
+                TextButton(onClick = { adding = false; editor = null }) { Text("İptal") }
+            }
         )
     }
 }
@@ -1436,42 +1573,35 @@ private fun TabsSheet(
 }
 
 @Composable
-private fun MenuSheet(vm: BrowserViewModel, onAction: (String) -> Unit) {
-    // Samsung Internet Araçlar menüsü: 4 sütun ikon ızgarası
-    val tools = listOf(
-        Triple("bookmarks", "Yer imleri", Icons.Default.Bookmark),
-        Triple("history", "Geçmiş", Icons.Default.History),
-        Triple("downloads", "İndirmeler", Icons.Default.Download),
-        Triple("secret", "Gizli mod", Icons.Default.VisibilityOff),
-        Triple("bookmark", "Yer imi ekle", Icons.Default.Add),
-        Triple("share", "Paylaş", Icons.Default.Share),
-        Triple("copy", "Kopyala", Icons.Default.ContentCopy),
-        Triple("quick", "Hızlı erişim+", Icons.Default.Star),
-        Triple("desktop", "Masaüstü site", Icons.Default.Computer),
-        Triple("reader", "Okuyucu", Icons.AutoMirrored.Filled.MenuBook),
-        Triple("find", "Sayfada ara", Icons.Default.Search),
-        Triple("translate", "Çevir", Icons.Default.Translate),
-        Triple("video", "Video PiP", Icons.Default.PlayCircle),
-        Triple("qr", "QR kod", Icons.Default.QrCodeScanner),
-        Triple("passwords", "Şifreler", Icons.Default.Lock),
-        Triple("extensions", "Eklentiler", Icons.Default.Language),
-        Triple("settings", "Ayarlar", Icons.Default.Settings)
-    )
+private fun MenuSheet(
+    tools: List<MenuTool>,
+    onCustomize: () -> Unit,
+    onAction: (String) -> Unit
+) {
     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Text("Araçlar", fontWeight = FontWeight.Bold, fontSize = 20.sp)
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Araçlar", fontWeight = FontWeight.Bold, fontSize = 20.sp)
+            TextButton(onClick = onCustomize) { Text("Düzenle") }
+        }
         Spacer(Modifier.height(12.dp))
+        if (tools.isEmpty()) {
+            Text("Görünen araç yok. Düzenle ile ekleyin.")
+        }
         LazyVerticalGrid(
             columns = GridCells.Fixed(4),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp)
         ) {
-            items(tools.size) { i ->
-                val (key, label, icon) = tools[i]
+            items(tools, key = { it.id }) { tool ->
                 Column(
                     Modifier
                         .clip(RoundedCornerShape(14.dp))
-                        .clickable { onAction(key) }
+                        .clickable { onAction(tool.id) }
                         .padding(8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
@@ -1482,10 +1612,10 @@ private fun MenuSheet(vm: BrowserViewModel, onAction: (String) -> Unit) {
                             .background(MaterialTheme.colorScheme.surfaceVariant),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(icon, contentDescription = label, tint = MakayPrimary)
+                        Icon(tool.icon, contentDescription = tool.label, tint = MakayPrimary)
                     }
                     Spacer(Modifier.height(6.dp))
-                    Text(label, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(tool.label, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -1679,8 +1809,8 @@ private fun SettingsSheet(
     themeMode: ThemeMode,
     searchEngine: SearchEngine,
     homePage: String,
-    adBlock: Boolean,
-    trackerBlock: Boolean,
+    quickAccessHome: Boolean,
+    bookmarkBar: Boolean,
     trackingProtection: TrackingProtection,
     safeBrowsing: Boolean,
     videoAssist: Boolean,
@@ -1699,8 +1829,9 @@ private fun SettingsSheet(
     onEngine: (SearchEngine) -> Unit,
     onHomePage: (String) -> Unit,
     onGoHome: () -> Unit,
-    onAd: (Boolean) -> Unit,
-    onTracker: (Boolean) -> Unit,
+    onQuickAccessHome: (Boolean) -> Unit,
+    onBookmarkBar: (Boolean) -> Unit,
+    onEditMenu: () -> Unit,
     onTracking: (TrackingProtection) -> Unit,
     onSafe: (Boolean) -> Unit,
     onVideo: (Boolean) -> Unit,
@@ -1779,13 +1910,21 @@ private fun SettingsSheet(
             ) { onGoHome() }
         }
         item {
+            SwitchRow("Hızlı erişim ana sayfası", quickAccessHome, onQuickAccessHome)
+        }
+        item {
             Text(
-                "Ev düğmesi her zaman bu adrese döner. Uygulama kapanınca sekmeler temizlenir; sonraki açılışta da bu sayfa yüklenir.",
+                if (quickAccessHome) {
+                    "Ev düğmesi boş hızlı erişim ızgarasını açar. Kayıtlı adres durur; anahtarı kapatınca yeniden yüklenir."
+                } else {
+                    "Ev düğmesi kayıtlı adresi açar. Uygulama kapanınca sekmeler temizlenir."
+                },
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(vertical = 8.dp)
             )
         }
+        item { SwitchRow("Yer imi çubuğu", bookmarkBar, onBookmarkBar) }
 
         item { SettingsSectionTitle("Temel") }
         item {
@@ -1823,18 +1962,9 @@ private fun SettingsSheet(
 
         item { SettingsSectionTitle("Gizlilik ve güvenlik") }
         item {
-            SettingsNavRow(
-                "Akıllı izleme engelleme",
-                trackingProtection.label
-            ) {
-                val next = TrackingProtection.entries.let { e ->
-                    e[(e.indexOf(trackingProtection) + 1) % e.size]
-                }
-                onTracking(next)
-            }
+            Text("Akıllı izleme engelleme", fontWeight = FontWeight.Medium)
+            TrackingLevelPicker(trackingProtection, onTracking)
         }
-        item { SwitchRow("Reklam engelleme", adBlock, onAd) }
-        item { SwitchRow("İzleme engelleme", trackerBlock, onTracker) }
         item { SwitchRow("Korumalı tarama", safeBrowsing, onSafe) }
         item { SwitchRow("Açılır pencereleri engelle", blockPopups, onBlockPopups) }
         item { SettingsNavRow("Gizlilik panosu", "Engellenenler") { onOpenPrivacy() } }
@@ -1849,15 +1979,16 @@ private fun SettingsSheet(
         }
 
         item { SettingsSectionTitle("Kullanışlı özellikler") }
+        item { SettingsNavRow("Araçları düzenle", "Sıra ve görünürlük") { onEditMenu() } }
         item {
-            SettingsNavRow("Metin boyutu", "%$textZoom") {
-                val next = when {
-                    textZoom < 100 -> 100
-                    textZoom < 125 -> 125
-                    textZoom < 150 -> 150
-                    else -> 85
-                }
-                onTextZoom(next)
+            Column(Modifier.padding(vertical = 8.dp)) {
+                Text("Metin boyutu %$textZoom", fontWeight = FontWeight.Medium)
+                Slider(
+                    value = textZoom.toFloat(),
+                    onValueChange = { onTextZoom(it.toInt()) },
+                    valueRange = 50f..200f,
+                    steps = 14
+                )
             }
         }
         item {
@@ -1945,4 +2076,277 @@ private fun SettingsSheet(
         item { SettingsNavRow("Kaynak depo", BuildConfig.UPDATE_GITHUB_URL) { onOpenGithub() } }
         item { Spacer(Modifier.height(28.dp)) }
     }
+}
+
+private data class MenuTool(val id: String, val label: String, val icon: ImageVector)
+
+private val MenuCatalog = listOf(
+    MenuTool("bookmarks", "Yer imleri", Icons.Default.Bookmark),
+    MenuTool("history", "Geçmiş", Icons.Default.History),
+    MenuTool("downloads", "İndirmeler", Icons.Default.Download),
+    MenuTool("secret", "Gizli mod", Icons.Default.VisibilityOff),
+    MenuTool("bookmark", "Yer imi ekle", Icons.Default.Add),
+    MenuTool("share", "Paylaş", Icons.Default.Share),
+    MenuTool("copy", "Kopyala", Icons.Default.ContentCopy),
+    MenuTool("quick", "Hızlı erişim+", Icons.Default.Star),
+    MenuTool("desktop", "Masaüstü site", Icons.Default.Computer),
+    MenuTool("reader", "Okuyucu", Icons.AutoMirrored.Filled.MenuBook),
+    MenuTool("find", "Sayfada ara", Icons.Default.Search),
+    MenuTool("translate", "Çevir", Icons.Default.Translate),
+    MenuTool("video", "Video PiP", Icons.Default.PlayCircle),
+    MenuTool("qr", "QR kod", Icons.Default.QrCodeScanner),
+    MenuTool("passwords", "Şifreler", Icons.Default.Lock),
+    MenuTool("extensions", "Eklentiler", Icons.Default.Language),
+    MenuTool("settings", "Ayarlar", Icons.Default.Settings)
+)
+
+private const val LEGACY_MENU =
+    "bookmarks,history,downloads,extensions,reader,find,share,desktop,secret,settings,assist"
+
+private fun parseMenuIds(csv: String): List<String> {
+    if (csv.isBlank() || csv == LEGACY_MENU) return MenuCatalog.map { it.id }
+    val known = MenuCatalog.map { it.id }.toSet()
+    return csv.split(',').map { it.trim() }.filter { it in known }.distinct()
+}
+
+private fun orderedMenu(csv: String): List<MenuTool> {
+    val byId = MenuCatalog.associateBy { it.id }
+    return parseMenuIds(csv).mapNotNull { byId[it] }
+}
+
+@Composable
+private fun BookmarkStrip(items: List<BookmarkEntity>, onOpen: (BookmarkEntity) -> Unit) {
+    LazyRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+            .padding(horizontal = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        items(items.take(24), key = { it.id }) { bookmark ->
+            TextButton(onClick = { onOpen(bookmark) }) {
+                Text(
+                    bookmark.title.ifBlank { UrlUtils.displayHost(bookmark.url) },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    fontSize = 13.sp
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BookmarksSheet(vm: BrowserViewModel, bookmarks: List<BookmarkEntity>) {
+    var folderName by remember { mutableStateOf("Genel") }
+    var moving by remember { mutableStateOf<BookmarkEntity?>(null) }
+    var moveTarget by remember { mutableStateOf("") }
+    val groups = bookmarks.groupBy { it.folder.ifBlank { "Genel" } }.toSortedMap()
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Text("Yer imleri", fontWeight = FontWeight.Bold, fontSize = 20.sp)
+        OutlinedTextField(
+            value = folderName,
+            onValueChange = { folderName = it },
+            label = { Text("Klasör") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        TextButton(onClick = { vm.saveBookmarkToFolder(folderName) }) {
+            Text("Bu sayfayı klasöre kaydet")
+        }
+        if (bookmarks.isEmpty()) {
+            Text("Henüz yer imi yok", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        LazyColumn(Modifier.heightIn(max = 420.dp)) {
+            groups.forEach { (folder, rows) ->
+                item(key = "folder-$folder") {
+                    Text(
+                        folder,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MakayPrimary,
+                        modifier = Modifier.padding(top = 10.dp, bottom = 4.dp)
+                    )
+                }
+                items(rows, key = { it.id }) { bookmark ->
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            Modifier
+                                .weight(1f)
+                                .clickable { vm.openBookmark(bookmark) }
+                        ) {
+                            Text(bookmark.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
+                            Text(
+                                bookmark.url,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        TextButton(onClick = {
+                            moving = bookmark
+                            moveTarget = bookmark.folder.ifBlank { "Genel" }
+                        }) { Text("Taşı") }
+                        TextButton(onClick = { vm.deleteBookmark(bookmark) }) { Text("Sil") }
+                    }
+                    HorizontalDivider()
+                }
+            }
+        }
+    }
+    moving?.let { item ->
+        AlertDialog(
+            onDismissRequest = { moving = null },
+            title = { Text("Klasöre taşı") },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = moveTarget,
+                        onValueChange = { moveTarget = it },
+                        label = { Text("Klasör adı") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    groups.keys.forEach { name ->
+                        TextButton(onClick = { moveTarget = name }) { Text(name) }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.moveBookmark(item, moveTarget)
+                    moving = null
+                }) { Text("Taşı") }
+            },
+            dismissButton = {
+                TextButton(onClick = { moving = null }) { Text("İptal") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun MenuCustomizeSheet(order: String, onChange: (String) -> Unit) {
+    var ids by remember(order) { mutableStateOf(parseMenuIds(order)) }
+    val idsState = rememberUpdatedState(ids)
+    fun commit(next: List<String>) {
+        val cleaned = next.distinct()
+        ids = cleaned
+        onChange(cleaned.joinToString(","))
+    }
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Text("Araçları düzenle", fontWeight = FontWeight.Bold, fontSize = 20.sp)
+        Text(
+            "Uzun basıp sürükleyin veya oklarla sıralayın. İşareti kaldırınca menüden gizlenir.",
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        TextButton(onClick = { commit(MenuCatalog.map { it.id }) }) { Text("Varsayılana dön") }
+        LazyColumn(Modifier.heightIn(max = 460.dp)) {
+            items(MenuCatalog, key = { it.id }) { tool ->
+                val index = ids.indexOf(tool.id)
+                val accum = remember(tool.id) { floatArrayOf(0f) }
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .pointerInput(tool.id) {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = { accum[0] = 0f },
+                                onDragEnd = { accum[0] = 0f },
+                                onDragCancel = { accum[0] = 0f },
+                                onDrag = { change, amount ->
+                                    change.consume()
+                                    val current = idsState.value
+                                    val from = current.indexOf(tool.id)
+                                    if (from < 0) return@detectDragGesturesAfterLongPress
+                                    accum[0] += amount.y
+                                    val step = 52.dp.toPx()
+                                    val next = current.toMutableList()
+                                    when {
+                                        accum[0] > step && from < next.lastIndex -> {
+                                            accum[0] = 0f
+                                            val tmp = next[from]
+                                            next[from] = next[from + 1]
+                                            next[from + 1] = tmp
+                                            commit(next)
+                                        }
+                                        accum[0] < -step && from > 0 -> {
+                                            accum[0] = 0f
+                                            val tmp = next[from]
+                                            next[from] = next[from - 1]
+                                            next[from - 1] = tmp
+                                            commit(next)
+                                        }
+                                    }
+                                }
+                            )
+                        },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(
+                        checked = index >= 0,
+                        onCheckedChange = { checked ->
+                            val next = ids.toMutableList()
+                            if (checked) {
+                                if (tool.id !in next) next.add(tool.id)
+                            } else {
+                                next.remove(tool.id)
+                            }
+                            commit(next)
+                        }
+                    )
+                    Icon(tool.icon, contentDescription = null, tint = MakayPrimary, modifier = Modifier.size(20.dp))
+                    Text(tool.label, modifier = Modifier.weight(1f).padding(start = 8.dp), maxLines = 1)
+                    if (index > 0) {
+                        IconButton(onClick = {
+                            val next = ids.toMutableList()
+                            val tmp = next[index]
+                            next[index] = next[index - 1]
+                            next[index - 1] = tmp
+                            commit(next)
+                        }) { Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Yukarı") }
+                    }
+                    if (index >= 0 && index < ids.lastIndex) {
+                        IconButton(onClick = {
+                            val next = ids.toMutableList()
+                            val tmp = next[index]
+                            next[index] = next[index + 1]
+                            next[index + 1] = tmp
+                            commit(next)
+                        }) { Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Aşağı") }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrackingLevelPicker(
+    level: TrackingProtection,
+    onSelect: (TrackingProtection) -> Unit
+) {
+    Row(
+        Modifier
+            .horizontalScroll(rememberScrollState())
+            .padding(vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        TrackingProtection.entries.forEach { item ->
+            FilterChip(
+                selected = level == item,
+                onClick = { onSelect(item) },
+                label = { Text(item.label) }
+            )
+        }
+    }
+    Text(
+        level.summary,
+        fontSize = 12.sp,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(bottom = 8.dp)
+    )
 }

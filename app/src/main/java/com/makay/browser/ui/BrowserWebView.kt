@@ -36,7 +36,11 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.makay.browser.browser.BrowserViewModel
 import com.makay.browser.browser.DownloadHelper
+import com.makay.browser.browser.MakayJsBridge
+import com.makay.browser.browser.PageBridgeScript
 import com.makay.browser.browser.SafeBrowsing
+import com.makay.browser.browser.toSiteInfo
+import com.makay.browser.data.TrackingProtection
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -136,12 +140,8 @@ fun BrowserWebView(
                 settings.allowContentAccess = true
                 settings.textZoom = textZoom.coerceIn(50, 200)
                 CookieManager.getInstance().setAcceptCookie(true)
-                val allow3p = when (viewModel.prefs.trackingProtection.value) {
-                    com.makay.browser.data.TrackingProtection.STRICT -> false
-                    com.makay.browser.data.TrackingProtection.OFF -> true
-                    else -> !viewModel.prefs.trackerBlock.value
-                }
-                CookieManager.getInstance().setAcceptThirdPartyCookies(this, allow3p)
+                CookieManager.getInstance().setAcceptThirdPartyCookies(this, allowThirdPartyCookies(viewModel))
+                addJavascriptInterface(MakayJsBridge(viewModel), "MakayBridge")
                 applyUa(desktopMode)
 
                 webChromeClient = object : WebChromeClient() {
@@ -309,6 +309,9 @@ fun BrowserWebView(
                             canBack = view?.canGoBack() == true,
                             canForward = view?.canGoForward() == true
                         )
+                        viewModel.onSiteCertificate(view?.certificate.toSiteInfo())
+                        val capture = !viewModel.ui.value.secretMode
+                        view?.evaluateJavascript(PageBridgeScript.watchers(capture), null)
                     }
 
                     override fun doUpdateVisitedHistory(
@@ -331,10 +334,6 @@ fun BrowserWebView(
                         )
                         viewModel.snackDownloadStarted()
                     }
-                }
-
-                setOnScrollChangeListener { _, _, scrollY, _, _ ->
-                    viewModel.onScrollY(scrollY)
                 }
 
                 // Samsung tarzı: bağlantıya uzun bas → bağlam menüsü
@@ -374,6 +373,7 @@ fun BrowserWebView(
             view.settings.javaScriptEnabled = javascriptEnabled
             view.settings.loadsImagesAutomatically = !viewModel.prefs.dataSaver.value
             view.settings.textZoom = textZoom.coerceIn(50, 200)
+            CookieManager.getInstance().setAcceptThirdPartyCookies(view, allowThirdPartyCookies(viewModel))
             view.applyUa(desktopMode)
             onWebViewReady(view)
         }
@@ -463,6 +463,12 @@ private class WebViewChromeBridge {
     var geoCallback: GeolocationPermissions.Callback? = null
     var geoOrigin: String? = null
 }
+
+private fun allowThirdPartyCookies(viewModel: BrowserViewModel): Boolean =
+    when (viewModel.prefs.trackingProtection.value) {
+        TrackingProtection.BALANCED, TrackingProtection.STRICT -> false
+        TrackingProtection.OFF, TrackingProtection.BASIC -> true
+    }
 
 private fun WebView.applyUa(desktop: Boolean) {
     if (desktop) {

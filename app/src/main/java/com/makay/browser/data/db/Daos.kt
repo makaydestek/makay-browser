@@ -27,6 +27,12 @@ interface BookmarkDao {
 
     @Query("SELECT EXISTS(SELECT 1 FROM bookmarks WHERE url = :url AND secretOnly = :secret)")
     suspend fun exists(url: String, secret: Boolean): Boolean
+
+    @Query("SELECT * FROM bookmarks WHERE url = :url AND secretOnly = :secret LIMIT 1")
+    suspend fun find(url: String, secret: Boolean): BookmarkEntity?
+
+    @Query("UPDATE bookmarks SET folder = :folder WHERE id = :id")
+    suspend fun setFolder(id: Long, folder: String)
 }
 
 @Dao
@@ -55,8 +61,14 @@ interface HistoryDao {
 
 @Dao
 interface QuickAccessDao {
-    @Query("SELECT * FROM quick_access ORDER BY pinned DESC, visitCount DESC, lastVisit DESC LIMIT 24")
+    @Query("SELECT * FROM quick_access ORDER BY position ASC, pinned DESC, title COLLATE NOCASE ASC LIMIT 24")
     fun observe(): Flow<List<QuickAccessEntity>>
+
+    @Query("SELECT * FROM quick_access ORDER BY position ASC, id ASC")
+    suspend fun listAll(): List<QuickAccessEntity>
+
+    @Query("SELECT COALESCE(MAX(position), -1) FROM quick_access")
+    suspend fun maxPosition(): Int
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(item: QuickAccessEntity): Long

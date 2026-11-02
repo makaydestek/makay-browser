@@ -29,6 +29,7 @@ data class QuickAccessEntity(
     val title: String,
     val url: String,
     val pinned: Boolean = false,
+    val position: Int = 0,
     val visitCount: Int = 1,
     val lastVisit: Long = System.currentTimeMillis()
 )
