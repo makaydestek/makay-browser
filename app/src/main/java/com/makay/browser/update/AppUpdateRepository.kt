@@ -97,7 +97,9 @@ class AppUpdateRepository(context: Context) {
             versionName = versionName,
             apkUrl = apkUrl,
             apkName = apkName,
-            releaseNotes = release.optString("body", "").trim().take(1200),
+            // Cleaner ile aynı diyalog: yalnızca standart metin (eski changelog body gösterilmez).
+            // Yeni yayınlar APK-Hazirla ile boş notes üretir.
+            releaseNotes = "",
             htmlUrl = release.optString("html_url", "https://github.com/$owner/$repo/releases/latest"),
             expectedSha256 = expectedSha,
             expectedSizeBytes = apkSize.takeIf { it > 0 }

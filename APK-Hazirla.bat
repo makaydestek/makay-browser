@@ -288,17 +288,9 @@ REM gh bos argumani reddettigi icin mapping yalnizca varsa asset listesine katil
 gh release view "!TAG!" --repo %REPO% >nul 2>&1
 if errorlevel 1 (
     echo  Yeni release olusturuluyor...
+    REM Cleaner ile ayni: release aciklamasi bos (diyalogda yalnizca standart metin).
     set "NOTES_FILE=%TEMP%\makay-browser-release-notes.txt"
-    (
-        echo ## Makay Browser v!VERSION!
-        echo.
-        echo - Sideload / GitHub Releases guncelleme paketi
-        echo - SHA-256: MakayBrowser_v!VERSION!.apk.sha256
-        echo.
-        echo ### Degisiklikler
-    ) > "!NOTES_FILE!"
-    git -C "%PROJECT_DIR%" log -8 --pretty=format:"- %%s" --no-merges >> "!NOTES_FILE!" 2>nul
-    echo.>> "!NOTES_FILE!"
+    type nul > "!NOTES_FILE!"
     REM Mapping yalnizca varsa yuklenir; gh bos argumani reddettigi icin dallandirilir.
     if exist "!MAP!" (
         gh release create "!TAG!" "!APK!" "!SHA!" "!MAP!" --repo %REPO% --title "!VERSION!" --notes-file "!NOTES_FILE!"
