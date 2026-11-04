@@ -13,4 +13,16 @@
     <string name="github_repo_url">https://github.com/makaydestek/makay-browser</string>
     <string name="github_releases_url">https://github.com/makaydestek/makay-browser/releases</string>
     <string name="update_check">Güncelleme kontrol et</string>
+    <string name="cd_back">Geri</string>
+    <string name="cd_forward">İleri</string>
+    <string name="cd_home">Ana sayfa</string>
+    <string name="cd_tabs">Sekmeler</string>
+    <string name="cd_menu">Menü</string>
+    <string name="cd_reload">Yenile</string>
+    <string name="cd_bookmark">Yer imi</string>
+    <string name="cd_secure_lock">Güvenli bağlantı</string>
+    <string name="vpn_use_wireguard">Yerleşik tünel kapalı — WireGuard kullanın</string>
+    <string name="secret_screenshots">Gizli modda ekran görüntüsü</string>
+    <string name="restore_session">Sekmeleri geri yükle</string>
+    <string name="save_passwords">Şifre kaydet / öner</string>
 </resources>

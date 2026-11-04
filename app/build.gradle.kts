@@ -78,11 +78,10 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = if (hasReleaseKey) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
+            if (hasReleaseKey) {
+                signingConfig = signingConfigs.getByName("release")
             }
+            // Keystore yoksa debug imza YOK — assembleRelease doFirst ile fail eder
         }
         debug {
             isMinifyEnabled = false
@@ -105,8 +104,9 @@ android {
     }
 
     lint {
-        checkReleaseBuilds = false
+        checkReleaseBuilds = true
         abortOnError = false
+        warningsAsErrors = false
     }
 
     packaging {
@@ -128,6 +128,10 @@ android {
         abi {
             isEnable = false
         }
+    }
+
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
     }
 }
 
@@ -209,7 +213,19 @@ tasks.register("publishReleaseApk") {
 
 afterEvaluate {
     tasks.named("assembleRelease").configure {
+        doFirst {
+            check(hasReleaseKey) {
+                "Release imza yok: local.properties içinde RELEASE_STORE_* doldurun (debug imza ile yayın yasak)."
+            }
+        }
         finalizedBy("publishReleaseApk")
+    }
+    tasks.named("publishReleaseApk").configure {
+        doFirst {
+            check(hasReleaseKey) {
+                "Release imza yok: local.properties içinde RELEASE_STORE_* doldurun."
+            }
+        }
     }
 }
 
@@ -245,7 +261,7 @@ dependencies {
     implementation("com.google.mlkit:barcode-scanning:17.3.0")
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-ui:1.5.1")
-    implementation("androidx.security:security-crypto:1.1.0-alpha06")
+    implementation("androidx.security:security-crypto:1.0.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")

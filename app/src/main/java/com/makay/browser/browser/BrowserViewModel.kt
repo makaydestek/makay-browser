@@ -3,7 +3,10 @@ package com.makay.browser.browser
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
+import android.os.Bundle
 import android.speech.tts.TextToSpeech
+import android.webkit.CookieManager
+import android.webkit.WebStorage
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.gson.Gson
@@ -25,7 +28,6 @@ import com.makay.browser.password.PasswordVault
 import com.makay.browser.password.SavedCredential
 import com.makay.browser.ui.theme.ThemeMode
 import com.makay.browser.ui.VideoPlayerActivity
-import com.makay.browser.vpn.MakayVpnService
 import com.makay.browser.vpn.WireGuardManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -42,6 +44,7 @@ import org.json.JSONObject
 import java.io.File
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 data class ExtensionItem(
     val id: String,
@@ -132,6 +135,12 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     private val _isDefaultBrowser = MutableStateFlow(false)
     val isDefaultBrowser: StateFlow<Boolean> = _isDefaultBrowser
 
+    /** Kullanıcının «Yine de aç» ile onayladığı host'lar (oturum boyu). */
+    private val unsafeAllowHosts = ConcurrentHashMap.newKeySet<String>()
+
+    /** Sekme başına WebView geri/ileri geçmişi. */
+    private val webViewStates = ConcurrentHashMap<String, Bundle>()
+
     val bookmarks = db.bookmarks().observe(false)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val secretBookmarks = db.bookmarks().observe(true)
@@ -154,6 +163,9 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         refreshDefaultBrowserFlag()
+        if (prefs.restoreSession.value) {
+            restoreSessionIfAny()
+        }
         viewModelScope.launch(Dispatchers.IO) {
             val cutoff = System.currentTimeMillis() - prefs.historyDays.value * 86_400_000L
             db.history().pruneOlderThan(cutoff)
@@ -163,6 +175,29 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         if (prefs.secretStay.value && !prefs.hasSecretPassword()) {
             _ui.update { it.copy(secretMode = true) }
         }
+    }
+
+    private fun restoreSessionIfAny() {
+        val saved = sessionStore.load() ?: return
+        val tabs = saved.tabs.orEmpty().map { s ->
+            BrowserTab(
+                id = s.id.ifBlank { UUID.randomUUID().toString() },
+                title = s.title.ifBlank { "Sekme" },
+                url = s.url,
+                groupId = s.groupId,
+                desktopMode = s.desktopMode,
+                isSecret = false,
+                isLoading = s.url.isNotBlank()
+            )
+        }.ifEmpty { return }
+        val active = tabs.find { it.id == saved.activeTabId }?.id ?: tabs.first().id
+        val activeTab = tabs.first { it.id == active }
+        _ui.value = BrowserUiState(
+            tabs = tabs,
+            activeTabId = active,
+            addressText = activeTab.url,
+            pendingLoadUrl = activeTab.url
+        )
     }
 
     private fun homeUrl(): String =
@@ -182,12 +217,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    /**
-     * Chrome «Belirli bir sayfayı aç»: her açılışta anasayfa.
-     * Önceki sekmeler geri yüklenmez.
-     */
     private fun freshHomeSession(): BrowserUiState {
-        sessionStore.clear()
         val tab = homeTab()
         return BrowserUiState(
             tabs = listOf(tab),
@@ -197,9 +227,29 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    /** Sekmeler kapanışta tutulmaz — kayıt silinir. */
+    /** Gizli mod hariç açık sekmeleri kaydeder (restore_session açıksa). */
     fun persistSession() {
-        sessionStore.clear()
+        val state = _ui.value
+        if (!prefs.restoreSession.value || state.secretMode) {
+            if (state.secretMode) sessionStore.clear()
+            return
+        }
+        sessionStore.save(state.tabs, state.activeTabId, secretMode = false)
+    }
+
+    fun saveWebViewState(tabId: String, bundle: Bundle) {
+        webViewStates[tabId] = bundle
+    }
+
+    fun takeWebViewState(tabId: String): Bundle? = webViewStates[tabId]
+
+    fun clearWebViewState(tabId: String) {
+        webViewStates.remove(tabId)
+    }
+
+    fun isUnsafeAllowed(url: String): Boolean {
+        val host = Uri.parse(url).host?.lowercase(Locale.US) ?: return false
+        return host in unsafeAllowHosts
     }
 
     fun goHome() {
@@ -254,7 +304,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     fun proceedUnsafe(url: String) {
         _unsafePrompt.value = null
-        // Tek seferlik yükleme (safe browsing geçici bypass değil — kullanıcı onaylı)
+        Uri.parse(url).host?.lowercase(Locale.US)?.let { unsafeAllowHosts.add(it) }
         _ui.update { it.copy(pendingLoadUrl = url, addressText = url) }
         patchActive { it.copy(url = url) }
     }
@@ -424,14 +474,21 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         offerPasswordsIfAny()
     }
 
-    fun onLoginCaptured(json: String) {
+    fun onLoginCaptured(json: String, bridgeOrigin: String? = null) {
         if (_ui.value.secretMode) return
+        if (!prefs.savePasswords.value) return
+        val page = activeTab()?.url.orEmpty()
+        if (!UrlUtils.isHttp(page)) return
+        val pageHost = Uri.parse(page).host?.lowercase(Locale.US)?.removePrefix("www.") ?: return
+        if (!bridgeOrigin.isNullOrBlank()) {
+            val originHost = runCatching { Uri.parse(bridgeOrigin).host?.lowercase(Locale.US)?.removePrefix("www.") }
+                .getOrNull()
+            if (originHost != null && originHost != pageHost) return
+        }
         val obj = runCatching { JSONObject(json) }.getOrNull() ?: return
         val user = obj.optString("u").trim()
         val pass = obj.optString("p")
         if (pass.isEmpty()) return
-        val page = activeTab()?.url.orEmpty()
-        if (!UrlUtils.isHttp(page)) return
         val host = UrlUtils.displayHost(page).ifBlank { return }
         val already = passwordVault.findForUrl(page).any {
             it.username.equals(user, true) && it.password == pass
@@ -441,6 +498,9 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         if (current != null && current.host == host && current.username == user && current.password == pass) return
         _ui.update { it.copy(passwordSave = PasswordSaveOffer(host, user, pass), passwordOffer = null) }
     }
+
+    fun acceptsPasswordBridge(): Boolean =
+        !_ui.value.secretMode && prefs.savePasswords.value && UrlUtils.isHttp(activeTab()?.url.orEmpty())
 
     fun confirmPasswordSave() {
         val offer = _ui.value.passwordSave ?: return
@@ -696,6 +756,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun closeTab(id: String) {
+        clearWebViewState(id)
         _ui.update { state ->
             val remaining = state.tabs.filterNot { it.id == id }
             val tabs = remaining.ifEmpty { listOf(homeTab(secret = state.secretMode)) }
@@ -704,18 +765,21 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 else -> tabs.last().id
             }
             val activeUrl = tabs.firstOrNull { it.id == active }?.url.orEmpty()
+            val hasState = webViewStates.containsKey(active)
             state.copy(
                 tabs = tabs,
                 activeTabId = active,
                 addressText = activeUrl,
-                pendingLoadUrl = activeUrl.takeIf { it.isNotBlank() },
-                sheet = BrowserSheet.Tabs
+                pendingLoadUrl = if (hasState) null else activeUrl.takeIf { it.isNotBlank() },
+                sheet = BrowserSheet.Tabs,
+                webReloadToken = System.currentTimeMillis()
             )
         }
         persistSession()
     }
 
     fun closeAllTabs() {
+        webViewStates.clear()
         val tab = homeTab(secret = _ui.value.secretMode)
         _ui.update {
             it.copy(
@@ -731,12 +795,14 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     fun selectTab(id: String) {
         val tab = _ui.value.tabs.firstOrNull { it.id == id } ?: return
+        val hasState = webViewStates.containsKey(id)
         _ui.update {
             it.copy(
                 activeTabId = id,
                 addressText = tab.url,
                 sheet = BrowserSheet.None,
-                pendingLoadUrl = tab.url.ifBlank { null },
+                // Kayıtlı WebView geçmişi varsa yeniden loadUrl yapma
+                pendingLoadUrl = if (hasState) null else tab.url.ifBlank { null },
                 webReloadToken = System.currentTimeMillis()
             )
         }
@@ -746,6 +812,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleSecretMode(enable: Boolean) {
         if (!enable) {
             viewModelScope.launch(Dispatchers.IO) { db.history().clearSecret() }
+            clearSecretWebData()
+            webViewStates.clear()
             val tab = homeTab(secret = false)
             _ui.update {
                 it.copy(
@@ -753,12 +821,15 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                     tabs = listOf(tab),
                     activeTabId = tab.id,
                     addressText = tab.url,
-                    pendingLoadUrl = tab.url
+                    pendingLoadUrl = tab.url,
+                    webReloadToken = System.currentTimeMillis()
                 )
             }
             persistSession()
         } else {
             persistSession()
+            sessionStore.clear()
+            webViewStates.clear()
             val tab = homeTab(secret = true)
             _ui.update {
                 it.copy(
@@ -766,9 +837,18 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                     tabs = listOf(tab),
                     activeTabId = tab.id,
                     addressText = tab.url,
-                    pendingLoadUrl = tab.url
+                    pendingLoadUrl = tab.url,
+                    webReloadToken = System.currentTimeMillis()
                 )
             }
+        }
+    }
+
+    private fun clearSecretWebData() {
+        runCatching {
+            CookieManager.getInstance().removeAllCookies(null)
+            CookieManager.getInstance().flush()
+            WebStorage.getInstance().deleteAllData()
         }
     }
 
@@ -778,7 +858,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             val secret = _ui.value.secretMode
             if (db.bookmarks().exists(tab.url, secret)) {
-                db.bookmarks().deleteByUrl(tab.url)
+                db.bookmarks().deleteByUrl(tab.url, secret)
                 snack("Yer imi kaldırıldı")
             } else {
                 db.bookmarks().upsert(
@@ -1128,10 +1208,16 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun summarizePage() {
         enableReaderMode()
         viewModelScope.launch {
-            kotlinx.coroutines.delay(400)
+            var text = _ui.value.pageTextCache
+            var tries = 0
+            while (text.isBlank() && tries < 10) {
+                kotlinx.coroutines.delay(150)
+                text = _ui.value.pageTextCache
+                tries++
+            }
             val summary = BrowsingAssist.summarize(
                 activeTab()?.title.orEmpty(),
-                _ui.value.pageTextCache
+                text
             )
             _ui.update { it.copy(assistAnswer = summary, sheet = BrowserSheet.Assist) }
         }
@@ -1139,19 +1225,88 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     fun cachePageText(text: String) = _ui.update { it.copy(pageTextCache = text) }
 
-    fun savePageOffline() {
+    @Volatile private var awaitingHtmlSave = false
+
+    /** WebView'den alınan outerHTML ile çevrimdışı kayıt. */
+    fun savePageOffline(html: String? = null) {
         val tab = activeTab() ?: return
         if (tab.url.isBlank()) return
-        viewModelScope.launch(Dispatchers.IO) {
+        val body = html?.takeIf { it.isNotBlank() && it != "null" }
+        if (body != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                persistSavedPage(tab.title, tab.url, body, _ui.value.secretMode)
+            }
+            return
+        }
+        awaitingHtmlSave = true
+        _ui.update {
+            it.copy(
+                pendingJs = """
+                    (function(){
+                      try {
+                        return document.documentElement
+                          ? document.documentElement.outerHTML
+                          : (document.body ? document.body.innerHTML : '');
+                      } catch(e) { return ''; }
+                    })();
+                """.trimIndent()
+            )
+        }
+    }
+
+    fun onJsEvalResult(raw: String?) {
+        val cleaned = raw?.trim()?.removeSurrounding("\"")
+            ?.replace("\\\"", "\"")
+            ?.replace("\\n", "\n")
+            ?.replace("\\/", "/")
+            ?: return
+        if (awaitingHtmlSave) {
+            awaitingHtmlSave = false
+            val tab = activeTab() ?: return
+            val content = cleaned.takeIf { it.isNotBlank() && it != "null" }
+                ?: _ui.value.pageTextCache
+            viewModelScope.launch(Dispatchers.IO) {
+                persistSavedPage(tab.title, tab.url, content, _ui.value.secretMode)
+            }
+            return
+        }
+        if (cleaned.isBlank() || cleaned == "null") return
+        when {
+            cleaned.startsWith("{") && cleaned.contains("\"src\"") && cleaned.contains("\"ok\"") ->
+                handleVideoDetectResult(cleaned)
+            cleaned.startsWith("{") && (cleaned.contains("innerText") || cleaned.contains("\"text\"")) ->
+                applyReaderExtract(cleaned)
+            cleaned.startsWith("{") -> applyReaderExtract(cleaned)
+        }
+    }
+
+    private suspend fun persistSavedPage(
+        title: String,
+        url: String,
+        content: String,
+        secret: Boolean
+    ) {
+        withContext(Dispatchers.IO) {
             val dir = File(getApplication<Application>().filesDir, "saved_pages").also { it.mkdirs() }
             val file = File(dir, "${UUID.randomUUID()}.html")
-            file.writeText("<!-- ${tab.url} -->\n<html><body><h1>${tab.title}</h1><p>${tab.url}</p><pre>${_ui.value.pageTextCache}</pre></body></html>")
+            val html = if (content.contains("<html", ignoreCase = true) ||
+                content.contains("<!doctype", ignoreCase = true)
+            ) {
+                content
+            } else {
+                """<!DOCTYPE html><html><head><meta charset="utf-8"><title>${
+                    title.replace("<", "&lt;")
+                }</title><base href="${url.replace("\"", "&quot;")}"></head><body><pre>${
+                    content.replace("<", "&lt;")
+                }</pre></body></html>"""
+            }
+            file.writeText(html)
             db.savedPages().insert(
                 SavedPageEntity(
-                    title = tab.title,
-                    url = tab.url,
+                    title = title.ifBlank { UrlUtils.displayHost(url) },
+                    url = url,
                     htmlPath = file.absolutePath,
-                    secretOnly = _ui.value.secretMode
+                    secretOnly = secret
                 )
             )
             snack("Sayfa kaydedildi")
@@ -1170,26 +1325,19 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         snack("Sekme gruba eklendi")
     }
 
+    /**
+     * Yerleşik paket-yutan VpnService kullanılmaz.
+     * Bağlantı yalnızca resmi WireGuard uygulaması üzerinden.
+     */
     fun startVpn() {
-        val ctx = getApplication<Application>()
-        val prepare = android.net.VpnService.prepare(ctx)
-        if (prepare != null) {
-            snack("VPN izni gerekli — Ayarlardan tekrar deneyin")
-            _pendingVpnConsent = prepare
-            return
-        }
-        ctx.startForegroundService(Intent(ctx, MakayVpnService::class.java))
-        prefs.setVpnEnabled(true)
-        snack("VPN başlatıldı")
+        connectWireGuard()
     }
 
     @Volatile var _pendingVpnConsent: Intent? = null
 
     fun stopVpn() {
-        val ctx = getApplication<Application>()
-        ctx.startService(Intent(ctx, MakayVpnService::class.java).setAction(MakayVpnService.ACTION_STOP))
         prefs.setVpnEnabled(false)
-        snack("VPN durduruldu")
+        snack("VPN durdurma WireGuard uygulamasından yapılır")
     }
 
     fun signIn(email: String) {

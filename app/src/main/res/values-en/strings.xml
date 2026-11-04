@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Makay Browser</string>
+    <string name="vpn_service_label">Makay Browser VPN</string>
+    <string name="search_hint">Search or enter address</string>
+    <string name="bookmarks">Bookmarks</string>
+    <string name="history">History</string>
+    <string name="settings">Settings</string>
+    <string name="secret_mode">Secret mode</string>
+    <string name="tabs">Tabs</string>
+    <string name="extensions">Extensions</string>
+    <string name="assist">Makay Assist</string>
+    <string name="github_repo_url">https://github.com/makaydestek/makay-browser</string>
+    <string name="github_releases_url">https://github.com/makaydestek/makay-browser/releases</string>
+    <string name="update_check">Check for updates</string>
+    <string name="cd_back">Back</string>
+    <string name="cd_forward">Forward</string>
+    <string name="cd_home">Home</string>
+    <string name="cd_tabs">Tabs</string>
+    <string name="cd_menu">Menu</string>
+    <string name="cd_reload">Reload</string>
+    <string name="cd_bookmark">Bookmark</string>
+    <string name="cd_secure_lock">Secure connection</string>
+    <string name="vpn_use_wireguard">Built-in tunnel disabled — use WireGuard</string>
+    <string name="secret_screenshots">Allow screenshots in secret mode</string>
+    <string name="restore_session">Restore tabs</string>
+    <string name="save_passwords">Save / suggest passwords</string>
+</resources>

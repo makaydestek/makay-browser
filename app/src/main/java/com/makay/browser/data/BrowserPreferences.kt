@@ -24,8 +24,10 @@ enum class TrackingProtection(val label: String, val summary: String) {
 
 class BrowserPreferences private constructor(context: Context) {
 
+    private val appCtx = context.applicationContext
     private val prefs: SharedPreferences =
-        context.applicationContext.getSharedPreferences("browser_prefs", Context.MODE_PRIVATE)
+        appCtx.getSharedPreferences("browser_prefs", Context.MODE_PRIVATE)
+    private val secretPinStore by lazy { SecretPinStore.get(appCtx) }
 
     private fun <T> flowOf(key: String, read: () -> T): MutableStateFlow<T> =
         MutableStateFlow(read()).also { /* seeded */ }
@@ -78,8 +80,15 @@ class BrowserPreferences private constructor(context: Context) {
     private val _secretStay = MutableStateFlow(prefs.getBoolean("secret_stay", false))
     val secretStay: StateFlow<Boolean> = _secretStay.asStateFlow()
 
+    /** true = gizli modda ekran görüntüsüne izin ver (FLAG_SECURE kapalı). Varsayılan: engelle. */
     private val _secretScreenshots = MutableStateFlow(prefs.getBoolean("secret_shots", false))
     val secretScreenshots: StateFlow<Boolean> = _secretScreenshots.asStateFlow()
+
+    private val _savePasswords = MutableStateFlow(prefs.getBoolean("save_passwords", true))
+    val savePasswords: StateFlow<Boolean> = _savePasswords.asStateFlow()
+
+    private val _restoreSession = MutableStateFlow(prefs.getBoolean("restore_session", true))
+    val restoreSession: StateFlow<Boolean> = _restoreSession.asStateFlow()
 
     private val _historyDays = MutableStateFlow(prefs.getInt("history_days", 90))
     val historyDays: StateFlow<Int> = _historyDays.asStateFlow()
@@ -164,6 +173,8 @@ class BrowserPreferences private constructor(context: Context) {
     fun setSafeBrowsing(v: Boolean) { prefs.edit().putBoolean("safe_browsing", v).apply(); _safeBrowsing.value = v }
     fun setSecretStay(v: Boolean) { prefs.edit().putBoolean("secret_stay", v).apply(); _secretStay.value = v }
     fun setSecretScreenshots(v: Boolean) { prefs.edit().putBoolean("secret_shots", v).apply(); _secretScreenshots.value = v }
+    fun setSavePasswords(v: Boolean) { prefs.edit().putBoolean("save_passwords", v).apply(); _savePasswords.value = v }
+    fun setRestoreSession(v: Boolean) { prefs.edit().putBoolean("restore_session", v).apply(); _restoreSession.value = v }
     fun setHistoryDays(v: Int) { prefs.edit().putInt("history_days", v).apply(); _historyDays.value = v }
     fun setMenuOrder(v: String) { prefs.edit().putString("menu_order", v).apply(); _menuOrder.value = v }
     fun setExtensionsJson(v: String) { prefs.edit().putString("extensions", v).apply(); _extensionsJson.value = v }
@@ -175,10 +186,10 @@ class BrowserPreferences private constructor(context: Context) {
     fun setQuickAccessHome(v: Boolean) { prefs.edit().putBoolean("qa_home", v).apply(); _quickAccessHome.value = v }
     fun setBookmarkBar(v: Boolean) { prefs.edit().putBoolean("bookmark_bar", v).apply(); _bookmarkBar.value = v }
 
-    fun hasSecretPassword(): Boolean = !prefs.getString("secret_pin", null).isNullOrBlank()
-    fun setSecretPassword(pin: String) { prefs.edit().putString("secret_pin", pin).apply() }
-    fun checkSecretPassword(pin: String): Boolean = prefs.getString("secret_pin", null) == pin
-    fun clearSecretPassword() { prefs.edit().remove("secret_pin").apply() }
+    fun hasSecretPassword(): Boolean = secretPinStore.hasPassword()
+    fun setSecretPassword(pin: String) = secretPinStore.setPassword(pin)
+    fun checkSecretPassword(pin: String): Boolean = secretPinStore.checkPassword(pin)
+    fun clearSecretPassword() = secretPinStore.clearPassword()
 
     private fun readEngine(): SearchEngine {
         val name = prefs.getString("search_engine", SearchEngine.GOOGLE.name)

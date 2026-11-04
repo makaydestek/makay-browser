@@ -3,11 +3,11 @@ package com.makay.browser.ui
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Bundle
 import android.os.Message
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -76,6 +76,10 @@ fun BrowserWebView(
     val activity = context as? ComponentActivity
     val holder = remember(tabId) { WebViewChromeBridge() }
     val webRef = remember(tabId) { mutableListOf<WebView>() }
+    val bridge = remember(tabId) { MakayJsBridge(viewModel) }
+    val defaultUa = remember {
+        WebSettings.getDefaultUserAgent(context)
+    }
 
     DisposableEffect(activity, tabId) {
         if (activity == null) return@DisposableEffect onDispose { }
@@ -103,15 +107,38 @@ fun BrowserWebView(
         ) { granted ->
             val req = holder.pendingPermissionRequest
             holder.pendingPermissionRequest = null
-            if (req == null) return@register
-            val ok = granted.values.any { it }
-            if (ok) req.grant(req.resources) else req.deny()
+            if (req != null) {
+                val ok = granted.values.any { it }
+                if (ok) req.grant(req.resources) else req.deny()
+            }
+            val geoCb = holder.geoCallback
+            val geoOrigin = holder.geoOrigin
+            if (geoCb != null) {
+                holder.geoCallback = null
+                holder.geoOrigin = null
+                val fine = granted[Manifest.permission.ACCESS_FINE_LOCATION] == true
+                val coarse = granted[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+                geoCb.invoke(geoOrigin, fine || coarse, false)
+            }
         }
         holder.fileLauncher = fileLauncher
         holder.permLauncher = permLauncher
         onDispose {
             runCatching { fileLauncher.unregister() }
             runCatching { permLauncher.unregister() }
+            webRef.firstOrNull()?.let { wv ->
+                val bundle = Bundle()
+                if (wv.saveState(bundle) != null) {
+                    viewModel.saveWebViewState(tabId, bundle)
+                }
+                runCatching {
+                    wv.stopLoading()
+                    wv.removeJavascriptInterface("MakayBridge")
+                    (wv.parent as? ViewGroup)?.removeView(wv)
+                    wv.destroy()
+                }
+            }
+            webRef.clear()
         }
     }
 
@@ -123,7 +150,6 @@ fun BrowserWebView(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
                 )
-                // OEM WebView'lar ilk boyamada siyah zemin gösterebiliyor
                 setBackgroundColor(android.graphics.Color.WHITE)
                 settings.javaScriptEnabled = javascriptEnabled
                 settings.domStorageEnabled = true
@@ -138,13 +164,13 @@ fun BrowserWebView(
                 settings.useWideViewPort = true
                 settings.loadWithOverviewMode = true
                 settings.setGeolocationEnabled(true)
-                settings.allowFileAccess = true
+                settings.allowFileAccess = false
                 settings.allowContentAccess = true
                 settings.textZoom = textZoom.coerceIn(50, 200)
                 CookieManager.getInstance().setAcceptCookie(true)
                 CookieManager.getInstance().setAcceptThirdPartyCookies(this, allowThirdPartyCookies(viewModel))
-                addJavascriptInterface(MakayJsBridge(viewModel), "MakayBridge")
-                applyUa(desktopMode)
+                addJavascriptInterface(bridge, "MakayBridge")
+                applyUa(desktopMode, defaultUa)
 
                 webChromeClient = object : WebChromeClient() {
                     override fun onProgressChanged(view: WebView?, newProgress: Int) {
@@ -216,10 +242,7 @@ fun BrowserWebView(
                                     Manifest.permission.ACCESS_FINE_LOCATION,
                                     Manifest.permission.ACCESS_COARSE_LOCATION
                                 )
-                            )
-                            // İzin sonucu gelince de grant etmek için basitçe tekrar sorulabilir;
-                            // ilk reddedişte deny.
-                            callback?.invoke(origin, false, false)
+                            ) ?: callback?.invoke(origin, false, false)
                         }
                     }
 
@@ -257,13 +280,15 @@ fun BrowserWebView(
                         if (u.startsWith("http", true) || u.startsWith("about:", true) ||
                             u.startsWith("data:", true) || u.startsWith("blob:", true)
                         ) {
-                            if (viewModel.prefs.safeBrowsing.value && SafeBrowsing.isDangerous(u)) {
+                            if (viewModel.prefs.safeBrowsing.value &&
+                                SafeBrowsing.isDangerous(u) &&
+                                !viewModel.isUnsafeAllowed(u)
+                            ) {
                                 viewModel.warnUnsafeUrl(u)
                                 return true
                             }
                             return false
                         }
-                        // intent:// veya özel şema
                         return runCatching {
                             ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u)))
                             true
@@ -296,7 +321,11 @@ fun BrowserWebView(
 
                     override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                         val u = url.orEmpty()
-                        if (viewModel.prefs.safeBrowsing.value && SafeBrowsing.isDangerous(u)) {
+                        bridge.pageOrigin = u
+                        if (viewModel.prefs.safeBrowsing.value &&
+                            SafeBrowsing.isDangerous(u) &&
+                            !viewModel.isUnsafeAllowed(u)
+                        ) {
                             view?.stopLoading()
                             viewModel.warnUnsafeUrl(u)
                             return
@@ -305,6 +334,7 @@ fun BrowserWebView(
                     }
 
                     override fun onPageFinished(view: WebView?, url: String?) {
+                        bridge.pageOrigin = url.orEmpty()
                         viewModel.onPageFinished(
                             url = url.orEmpty(),
                             title = view?.title.orEmpty(),
@@ -312,7 +342,7 @@ fun BrowserWebView(
                             canForward = view?.canGoForward() == true
                         )
                         viewModel.onSiteCertificate(view?.certificate.toSiteInfo())
-                        val capture = !viewModel.ui.value.secretMode
+                        val capture = viewModel.acceptsPasswordBridge()
                         view?.evaluateJavascript(PageBridgeScript.watchers(capture), null)
                     }
 
@@ -338,7 +368,6 @@ fun BrowserWebView(
                     }
                 }
 
-                // Samsung tarzı: bağlantıya uzun bas → bağlam menüsü
                 setOnLongClickListener { v ->
                     val hit = (v as? WebView)?.hitTestResult ?: return@setOnLongClickListener false
                     when (hit.type) {
@@ -364,7 +393,12 @@ fun BrowserWebView(
                     }
                 }
 
-                if (url.isNotBlank()) loadUrl(url)
+                val restored = viewModel.takeWebViewState(tabId)
+                if (restored != null && restoreState(restored) != null) {
+                    // Geçmiş geri yüklendi
+                } else if (url.isNotBlank()) {
+                    loadUrl(url)
+                }
                 webRef.clear()
                 webRef.add(this)
                 onWebViewReady(this)
@@ -376,7 +410,7 @@ fun BrowserWebView(
             view.settings.loadsImagesAutomatically = !viewModel.prefs.dataSaver.value
             view.settings.textZoom = textZoom.coerceIn(50, 200)
             CookieManager.getInstance().setAcceptThirdPartyCookies(view, allowThirdPartyCookies(viewModel))
-            view.applyUa(desktopMode)
+            view.applyUa(desktopMode, defaultUa)
             onWebViewReady(view)
         }
     )
@@ -385,7 +419,10 @@ fun BrowserWebView(
         val wv = webRef.firstOrNull() ?: return@LaunchedEffect
         val target = pendingLoadUrl
         if (!target.isNullOrBlank()) {
-            if (viewModel.prefs.safeBrowsing.value && SafeBrowsing.isDangerous(target)) {
+            if (viewModel.prefs.safeBrowsing.value &&
+                SafeBrowsing.isDangerous(target) &&
+                !viewModel.isUnsafeAllowed(target)
+            ) {
                 viewModel.warnUnsafeUrl(target)
                 onConsumeLoad()
             } else {
@@ -410,18 +447,7 @@ fun BrowserWebView(
         val js = pendingJs ?: return@LaunchedEffect
         val wv = webRef.firstOrNull() ?: return@LaunchedEffect
         wv.evaluateJavascript(js) { result ->
-            val cleaned = result?.trim()?.removeSurrounding("\"")
-                ?.replace("\\\"", "\"")
-                ?.replace("\\n", "\n")
-            if (!cleaned.isNullOrBlank() && cleaned.startsWith("{")) {
-                when {
-                    cleaned.contains("\"src\"") && cleaned.contains("\"ok\"") ->
-                        viewModel.handleVideoDetectResult(cleaned)
-                    cleaned.contains("innerText") || cleaned.contains("\"text\"") ->
-                        viewModel.applyReaderExtract(cleaned)
-                    else -> viewModel.applyReaderExtract(cleaned)
-                }
-            }
+            viewModel.onJsEvalResult(result)
         }
         onConsumeJs()
     }
@@ -472,9 +498,10 @@ private fun allowThirdPartyCookies(viewModel: BrowserViewModel): Boolean =
         TrackingProtection.OFF, TrackingProtection.BASIC -> true
     }
 
-private fun WebView.applyUa(desktop: Boolean) {
-    if (desktop) {
-        settings.userAgentString =
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+private fun WebView.applyUa(desktop: Boolean, defaultUa: String) {
+    settings.userAgentString = if (desktop) {
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    } else {
+        defaultUa
     }
 }

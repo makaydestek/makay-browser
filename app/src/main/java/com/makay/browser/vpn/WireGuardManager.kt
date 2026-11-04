@@ -13,11 +13,8 @@ import java.io.File
 /**
  * WireGuard yönetimi — Android'de en yaygın ve doğru yöntem.
  *
- * GoodbyeDPI-Turkey yalnızca Windows + yönetici + WinDivert ile çalışır;
- * Android'e taşınamaz. Android karşılığı yerel VpnService + WireGuard tünelidir.
- *
- * Bağlantı: resmi WireGuard uygulamasına .conf aktarımı (en güvenilir / en çok kullanılan).
- * Yerleşik go-tunnel NDK gömme sonraki sürümde eklenebilir.
+ * Bağlantı: resmi WireGuard uygulamasına .conf aktarımı (FileProvider URI).
+ * PrivateKey asla EXTRA_TEXT ile düz metin paylaşılmaz.
  */
 class WireGuardManager(context: Context) {
 
@@ -44,6 +41,7 @@ class WireGuardManager(context: Context) {
         prefs.edit().remove(KEY_CONF).apply()
     }
 
+    /** Yerel tercih; gerçek kill-switch WireGuard uygulamasındadır. */
     fun setKillSwitch(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_KILL_SWITCH, enabled).apply()
     }
@@ -69,27 +67,35 @@ class WireGuardManager(context: Context) {
         }
     }
 
-    /** Resmi WireGuard uygulamasına tünel dosyası gönder. */
-    fun connectViaOfficialApp(): Result<Intent> {
-        val cfg = loadConfig() ?: return Result.failure(IllegalStateException("Kayıtlı WireGuard yapılandırması yok"))
+    private fun confFileUri(cfg: WireGuardConfig): Uri {
         val dir = File(app.cacheDir, "wg").also { it.mkdirs() }
         val file = File(dir, "makay.conf")
         file.writeText(cfg.toConf())
-        val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)
+        return FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)
+    }
+
+    /** Resmi WireGuard uygulamasına tünel dosyası gönder (yalnızca URI). */
+    fun connectViaOfficialApp(): Result<Intent> {
+        val cfg = loadConfig()
+            ?: return Result.failure(IllegalStateException("Kayıtlı WireGuard yapılandırması yok"))
+        val uri = confFileUri(cfg)
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, "text/plain")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             setPackage("com.wireguard.android")
         }
-        // Paket yoksa genel paylaşım
         return if (isWireGuardInstalled()) {
             Result.success(intent)
         } else {
             val share = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
                 putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_TEXT, cfg.toConf())
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                clipData = android.content.ClipData.newUri(
+                    app.contentResolver,
+                    "makay.conf",
+                    uri
+                )
             }
             Result.success(Intent.createChooser(share, "WireGuard yapılandırmasını aç"))
         }
@@ -108,7 +114,7 @@ class WireGuardManager(context: Context) {
             if (isWireGuardInstalled()) {
                 "WireGuard uygulamasında tüneli içe aktarın ve bağlanın"
             } else {
-                "WireGuard yüklü değil — yapılandırma paylaşıldı; önce WireGuard kurun"
+                "WireGuard yüklü değil — yapılandırma dosyası paylaşıldı; önce WireGuard kurun"
             }
         } catch (e: ActivityNotFoundException) {
             runCatching { context.startActivity(playStoreIntent()) }

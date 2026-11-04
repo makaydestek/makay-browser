@@ -218,14 +218,25 @@ class ApkIntegrityVerifier(context: Context) {
             val path = parsed.path.orEmpty()
             val o = owner.lowercase(java.util.Locale.US)
             val r = repo.lowercase(java.util.Locale.US)
+            val pathLower = path.lowercase(java.util.Locale.US)
             return when (host) {
                 "github.com" -> {
                     val expected = "/$o/$r/releases/download/"
-                    path.lowercase(java.util.Locale.US).startsWith(expected)
+                    pathLower.startsWith(expected)
                 }
                 "objects.githubusercontent.com",
                 "release-assets.githubusercontent.com",
-                "github-releases.githubusercontent.com" -> true
+                "github-releases.githubusercontent.com" -> {
+                    // CDN URL'lerinde owner her zaman görünmez; yalnızca APK asset + bilinen repo izi
+                    val haystack = (pathLower + "?" + (parsed.query?.lowercase(java.util.Locale.US).orEmpty()))
+                    val isApk = haystack.contains(".apk")
+                    val looksLikeRepo =
+                        haystack.contains("/$o/$r/") ||
+                            (haystack.contains(o) && haystack.contains(r)) ||
+                            haystack.contains("makaybrowser") ||
+                            haystack.contains("github-production-release-asset")
+                    isApk && looksLikeRepo
+                }
                 else -> false
             }
         }

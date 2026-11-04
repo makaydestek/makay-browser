@@ -105,11 +105,13 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import android.view.WindowManager
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -177,6 +179,9 @@ fun BrowserApp(viewModel: BrowserViewModel) {
     val textZoom by viewModel.prefs.textZoom.collectAsState()
     val tabGroups by viewModel.tabGroups.collectAsState()
     val secretStay by viewModel.prefs.secretStay.collectAsState()
+    val secretScreenshots by viewModel.prefs.secretScreenshots.collectAsState()
+    val savePasswords by viewModel.prefs.savePasswords.collectAsState()
+    val restoreSessionPref by viewModel.prefs.restoreSession.collectAsState()
     val isBookmarked = bookmarks.any { it.url.equals(tab.url, ignoreCase = true) }
     val omniboxFocus = remember { FocusRequester() }
     var historyQuery by remember { mutableStateOf("") }
@@ -228,6 +233,15 @@ fun BrowserApp(viewModel: BrowserViewModel) {
         }
         lifecycleOwner.lifecycle.addObserver(obs)
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+
+    LaunchedEffect(ui.secretMode, secretScreenshots) {
+        val window = activity?.window ?: return@LaunchedEffect
+        if (ui.secretMode && !secretScreenshots) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
     }
 
     fun unlockSecretWithBiometric() {
@@ -399,30 +413,32 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                             onRefresh = viewModel::navReload,
                             modifier = Modifier.fillMaxSize()
                         ) {
-                            BrowserWebView(
-                                modifier = Modifier.fillMaxSize(),
-                                viewModel = viewModel,
-                                tabId = tab.id,
-                                url = tab.url,
-                                desktopMode = desktop || tab.desktopMode,
-                                javascriptEnabled = jsEnabled,
-                                blockPopups = blockPopups,
-                                reloadToken = ui.webReloadToken,
-                                pendingLoadUrl = ui.pendingLoadUrl,
-                                pendingJs = ui.pendingJs,
-                                pendingFind = ui.pendingFind,
-                                pendingFindNav = ui.pendingFindNav,
-                                pendingNav = ui.pendingNav,
-                                pendingScroll = ui.pendingScroll,
-                                textZoom = textZoom,
-                                onConsumeLoad = viewModel::consumePendingLoad,
-                                onConsumeJs = viewModel::consumePendingJs,
-                                onConsumeFind = viewModel::consumePendingFind,
-                                onConsumeFindNav = viewModel::consumePendingFindNav,
-                                onConsumeNav = viewModel::consumePendingNav,
-                                onConsumeScroll = viewModel::consumePendingScroll,
-                                onWebViewReady = { webRef = it }
-                            )
+                            key(tab.id) {
+                                BrowserWebView(
+                                    modifier = Modifier.fillMaxSize(),
+                                    viewModel = viewModel,
+                                    tabId = tab.id,
+                                    url = tab.url,
+                                    desktopMode = desktop || tab.desktopMode,
+                                    javascriptEnabled = jsEnabled,
+                                    blockPopups = blockPopups,
+                                    reloadToken = ui.webReloadToken,
+                                    pendingLoadUrl = ui.pendingLoadUrl,
+                                    pendingJs = ui.pendingJs,
+                                    pendingFind = ui.pendingFind,
+                                    pendingFindNav = ui.pendingFindNav,
+                                    pendingNav = ui.pendingNav,
+                                    pendingScroll = ui.pendingScroll,
+                                    textZoom = textZoom,
+                                    onConsumeLoad = viewModel::consumePendingLoad,
+                                    onConsumeJs = viewModel::consumePendingJs,
+                                    onConsumeFind = viewModel::consumePendingFind,
+                                    onConsumeFindNav = viewModel::consumePendingFindNav,
+                                    onConsumeNav = viewModel::consumePendingNav,
+                                    onConsumeScroll = viewModel::consumePendingScroll,
+                                    onWebViewReady = { webRef = it }
+                                )
+                            }
                         }
                     }
                 }
@@ -731,7 +747,7 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                         }, modifier = Modifier.fillMaxWidth()) { Text("QR tara") }
                     }
                     BrowserSheet.Passwords -> PasswordsSheet(viewModel)
-                    BrowserSheet.Vpn -> VpnSheet(viewModel)
+                    BrowserSheet.Vpn -> BrowserVpnSheet(viewModel)
                     BrowserSheet.PrivacyPolicy -> Column(Modifier.padding(16.dp)) {
                         Text("Gizlilik politikası", fontWeight = FontWeight.Bold, fontSize = 20.sp)
                         Spacer(Modifier.height(8.dp))
@@ -774,6 +790,15 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                         Spacer(Modifier.height(8.dp))
                         TrackingLevelPicker(trackingProtection) { viewModel.prefs.setTrackingProtection(it) }
                         SwitchRow("Korumalı tarama", safeBrowsing) { viewModel.prefs.setSafeBrowsing(it) }
+                        SwitchRow("Gizli modda ekran görüntüsü", secretScreenshots) {
+                            viewModel.prefs.setSecretScreenshots(it)
+                        }
+                        SwitchRow("Şifre kaydet / öner", savePasswords) {
+                            viewModel.prefs.setSavePasswords(it)
+                        }
+                        SwitchRow("Sekmeleri geri yükle", restoreSessionPref) {
+                            viewModel.prefs.setRestoreSession(it)
+                        }
                         SwitchRow("Gizli modda kal", secretStay) {
                             viewModel.prefs.setSecretStay(it)
                         }
@@ -1730,46 +1755,6 @@ private fun PasswordsSheet(vm: BrowserViewModel) {
                 HorizontalDivider()
             }
         }
-    }
-}
-
-@Composable
-private fun VpnSheet(vm: BrowserViewModel) {
-    var conf by remember { mutableStateOf(vm.wireGuard.loadConfig()?.raw.orEmpty()) }
-    var kill by remember { mutableStateOf(vm.wireGuard.isKillSwitchEnabled()) }
-    Column(Modifier.padding(16.dp)) {
-        Text("WireGuard VPN", fontWeight = FontWeight.Bold, fontSize = 20.sp)
-        Text(
-            "Android’de en yaygın yöntem WireGuard’tır. GoodbyeDPI yalnızca Windows içindir; bu uygulamada kullanılmaz.",
-            fontSize = 12.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(Modifier.height(8.dp))
-        OutlinedTextField(
-            value = conf,
-            onValueChange = { conf = it },
-            label = { Text("WireGuard .conf") },
-            modifier = Modifier.fillMaxWidth().height(180.dp)
-        )
-        SwitchRow("Kill-switch tercihi (uygulama)", kill) {
-            kill = it
-            vm.wireGuard.setKillSwitch(it)
-        }
-        Button(
-            onClick = { vm.saveWireGuardConfig(conf) },
-            modifier = Modifier.fillMaxWidth()
-        ) { Text("Yapılandırmayı kaydet") }
-        Button(
-            onClick = { vm.connectWireGuard() },
-            modifier = Modifier.fillMaxWidth()
-        ) { Text("WireGuard ile bağlan") }
-        TextButton(onClick = { vm.clearWireGuard(); conf = "" }) { Text("Yapılandırmayı sil") }
-        Text(
-            if (vm.wireGuard.isWireGuardInstalled()) "WireGuard yüklü ✓"
-            else "WireGuard uygulaması önerilir (Play Store / F-Droid)",
-            fontSize = 12.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
     }
 }
 

@@ -10,7 +10,7 @@ REM   2) VERSION.txt surumunu artir
 REM   3) Release APK derle  -> APK\MakayBrowser_vX.Y.Z.apk + .sha256
 REM   4) Surum degisikligini commit et + depoya it (push)
 REM   5) GitHub Release olustur + APK/SHA yukle
-REM   6) Eski release'leri sil (yalnizca yeni surum kalir)
+REM   6) Eski release'leri budar (KEEP_RELEASES kadar son surum kalir)
 REM
 REM  Gereksinim: git, gh (winget install GitHub.cli), gh auth login
 REM  Guncel giris: Gh-Giris.bat
@@ -30,6 +30,7 @@ set "BUMP_PS1=%PROJECT_DIR%\tools\bump-version.ps1"
 set "READ_PS1=%PROJECT_DIR%\tools\read-version.ps1"
 set "VERSION_FILE=%PROJECT_DIR%\VERSION.txt"
 set "REPO=makaydestek/makay-browser"
+set "KEEP_RELEASES=5"
 set "NOPAUSE=0"
 if /i "%~1"=="/nopause" set "NOPAUSE=1"
 
@@ -74,6 +75,11 @@ if errorlevel 1 (
     echo [HATA] git bulunamadi.  winget install Git.Git
     goto :END_FAIL
 )
+if not exist "%~dp0tool\git_commit.cmd" (
+    echo [HATA] tool\git_commit.cmd yok - yayin kimligi kurulamadi.
+    goto :END_FAIL
+)
+call "%~dp0tool\git_identity.cmd"
 where gh >nul 2>&1
 if errorlevel 1 (
     echo [HATA] GitHub CLI ^(gh^) bulunamadi.
@@ -113,10 +119,10 @@ REM ============================================================
 git add -A >nul 2>&1
 git diff --cached --quiet >nul 2>&1
 if errorlevel 1 (
-    git commit -m "Makay Browser v!VERSION!: birikimli guncelleme" >nul 2>&1
+    call "%~dp0tool\git_commit.cmd" -m "Makay Browser v!VERSION!: birikimli guncelleme" >nul 2>&1
     if errorlevel 1 (
         echo [HATA] Commit basarisiz.
-        git commit -m "Makay Browser v!VERSION!: birikimli guncelleme"
+        call "%~dp0tool\git_commit.cmd" -m "Makay Browser v!VERSION!: birikimli guncelleme"
         goto :END_FAIL
     )
     for /f "delims=" %%H in ('git rev-parse --short HEAD 2^>nul') do set "C1=%%H"
@@ -220,10 +226,10 @@ REM ============================================================
 git add "VERSION.txt" >nul 2>&1
 git diff --cached --quiet -- "VERSION.txt" >nul 2>&1
 if errorlevel 1 (
-    git commit -m "Yayin: MakayBrowser v!VERSION!" -- "VERSION.txt" >nul 2>&1
+    call "%~dp0tool\git_commit.cmd" -m "Yayin: MakayBrowser v!VERSION!" -- "VERSION.txt" >nul 2>&1
     if errorlevel 1 (
         echo [HATA] Surum commit'i basarisiz.
-        git commit -m "Yayin: MakayBrowser v!VERSION!" -- "VERSION.txt"
+        call "%~dp0tool\git_commit.cmd" -m "Yayin: MakayBrowser v!VERSION!" -- "VERSION.txt"
         goto :END_FAIL
     )
     for /f "delims=" %%H in ('git rev-parse --short HEAD 2^>nul') do set "C2=%%H"
@@ -282,7 +288,16 @@ gh release view "!TAG!" --repo %REPO% >nul 2>&1
 if errorlevel 1 (
     echo  Yeni release olusturuluyor...
     set "NOTES_FILE=%TEMP%\makay-browser-release-notes.txt"
-    type nul > "!NOTES_FILE!"
+    (
+        echo ## Makay Browser v!VERSION!
+        echo.
+        echo - Sideload / GitHub Releases guncelleme paketi
+        echo - SHA-256: MakayBrowser_v!VERSION!.apk.sha256
+        echo.
+        echo ### Degisiklikler
+    ) > "!NOTES_FILE!"
+    git -C "%PROJECT_DIR%" log -8 --pretty=format:"- %%s" --no-merges >> "!NOTES_FILE!" 2>nul
+    echo.>> "!NOTES_FILE!"
     REM Mapping yalnizca varsa yuklenir; gh bos argumani reddettigi icin dallandirilir.
     if exist "!MAP!" (
         gh release create "!TAG!" "!APK!" "!SHA!" "!MAP!" --repo %REPO% --title "!VERSION!" --notes-file "!NOTES_FILE!"
@@ -309,18 +324,26 @@ if not "!REL_ERR!"=="0" (
 echo  [OK] https://github.com/%REPO%/releases/tag/!TAG!
 echo.
 
-echo Eski GitHub surumleri siliniyor (yalnizca !TAG! kalir)...
+echo Eski GitHub surumleri budaniyor (son !KEEP_RELEASES! release tutulur)...
 set "TAGS_FILE=%TEMP%\makay-browser-tags.txt"
+set "KEEP_FILE=%TEMP%\makay-browser-keep-tags.txt"
 set "ALL_TAGS=%TEMP%\makay-all-tags.txt"
 
-REM Once tum tag adlarini topla; sonra gereksiz release'leri sil;
-REM en sonda release'siz kalan tag'leri temizle (etiket birikimini onle).
-gh api "repos/%REPO%/tags" --paginate --jq ".[].name" > "!ALL_TAGS!" 2>nul
+REM Yeni olandan eskiye sirali tag listesi; ilk KEEP_RELEASES korunur.
+gh release list --repo %REPO% --limit 100 --json tagName,createdAt -q "sort_by(.createdAt) | reverse | .[].tagName" > "!TAGS_FILE!" 2>nul
+if not exist "!TAGS_FILE!" (
+    gh release list --repo %REPO% --json tagName -q ".[].tagName" > "!TAGS_FILE!" 2>nul
+)
 
-gh release list --repo %REPO% --json tagName -q ".[].tagName" > "!TAGS_FILE!" 2>nul
+set /a KEEP_COUNT=0
+if exist "!KEEP_FILE!" del /q "!KEEP_FILE!" >nul 2>&1
 if exist "!TAGS_FILE!" (
     for /f "usebackq delims=" %%T in ("!TAGS_FILE!") do (
-        if /i not "%%T"=="!TAG!" (
+        set /a KEEP_COUNT+=1
+        if !KEEP_COUNT! LEQ !KEEP_RELEASES! (
+            echo %%T>> "!KEEP_FILE!"
+            echo  + tutuluyor: %%T
+        ) else (
             gh release delete "%%T" --repo %REPO% --yes --cleanup-tag >nul 2>&1
             if errorlevel 1 (
                 echo  [UYARI] release silinemedi: %%T
@@ -332,20 +355,23 @@ if exist "!TAGS_FILE!" (
     del /q "!TAGS_FILE!" >nul 2>&1
 )
 
-REM Release'siz kalan tag'ler artik yalnizca bunlar olabilir.
+REM Korunanlar disindaki orphan tag'leri temizle
+gh api "repos/%REPO%/tags" --paginate --jq ".[].name" > "!ALL_TAGS!" 2>nul
 if exist "!ALL_TAGS!" (
     for /f "usebackq delims=" %%T in ("!ALL_TAGS!") do (
-        if /i not "%%T"=="!TAG!" (
+        set "KEEP_THIS=0"
+        if /i "%%T"=="!TAG!" set "KEEP_THIS=1"
+        if exist "!KEEP_FILE!" (
+            findstr /i /x /c:"%%T" "!KEEP_FILE!" >nul 2>&1 && set "KEEP_THIS=1"
+        )
+        if "!KEEP_THIS!"=="0" (
             gh api -X DELETE "repos/%REPO%/git/refs/tags/%%T" >nul 2>&1
-            if errorlevel 1 (
-                echo  [UYARI] tag silinemedi: %%T
-            ) else (
-                echo  - tag silindi: %%T
-            )
+            if not errorlevel 1 echo  - orphan tag silindi: %%T
         )
     )
     del /q "!ALL_TAGS!" >nul 2>&1
 )
+if exist "!KEEP_FILE!" del /q "!KEEP_FILE!" >nul 2>&1
 echo.
 
 if "!NOPAUSE!"=="0" start "" explorer "%APK_DIR%"

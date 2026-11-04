@@ -16,7 +16,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         TabGroupEntity::class,
         DownloadEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class BrowserDatabase : RoomDatabase() {
@@ -38,6 +38,34 @@ abstract class BrowserDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS bookmarks_new (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        title TEXT NOT NULL,
+                        url TEXT NOT NULL,
+                        folder TEXT NOT NULL,
+                        secretOnly INTEGER NOT NULL,
+                        createdAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT OR IGNORE INTO bookmarks_new (id, title, url, folder, secretOnly, createdAt)
+                    SELECT id, title, url, folder, secretOnly, createdAt FROM bookmarks
+                    """.trimIndent()
+                )
+                db.execSQL("DROP TABLE bookmarks")
+                db.execSQL("ALTER TABLE bookmarks_new RENAME TO bookmarks")
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS index_bookmarks_url_secretOnly ON bookmarks(url, secretOnly)"
+                )
+            }
+        }
+
         @Volatile private var instance: BrowserDatabase? = null
 
         fun get(context: Context): BrowserDatabase {
@@ -47,7 +75,7 @@ abstract class BrowserDatabase : RoomDatabase() {
                     BrowserDatabase::class.java,
                     "makay_browser.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .fallbackToDestructiveMigration()
                     .build()
                     .also { instance = it }

@@ -29,8 +29,14 @@ fun SslCertificate?.toSiteInfo(): SiteCertificateInfo? {
     )
 }
 
-/** Sayfa kaydırma ve giriş formu köprüsü. Parola yalnızca köprü üzerinden uygulamaya gelir. */
+/**
+ * Sayfa kaydırma ve giriş formu köprüsü.
+ * Parola yakalama yalnızca [BrowserViewModel.acceptsPasswordBridge] true iken işlenir;
+ * origin aktif sekme host'u ile eşleşmelidir.
+ */
 class MakayJsBridge(private val viewModel: BrowserViewModel) {
+    @Volatile var pageOrigin: String = ""
+
     @JavascriptInterface
     fun onScroll(y: Int) {
         viewModel.onScrollY(y)
@@ -38,12 +44,14 @@ class MakayJsBridge(private val viewModel: BrowserViewModel) {
 
     @JavascriptInterface
     fun onPasswordFocus() {
+        if (!viewModel.acceptsPasswordBridge()) return
         viewModel.onPasswordFieldFocused()
     }
 
     @JavascriptInterface
     fun onLogin(json: String?) {
-        if (!json.isNullOrBlank()) viewModel.onLoginCaptured(json)
+        if (!viewModel.acceptsPasswordBridge()) return
+        if (!json.isNullOrBlank()) viewModel.onLoginCaptured(json, pageOrigin)
     }
 }
 

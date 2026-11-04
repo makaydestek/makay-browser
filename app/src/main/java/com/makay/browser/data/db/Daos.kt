@@ -22,8 +22,8 @@ interface BookmarkDao {
     @Delete
     suspend fun delete(item: BookmarkEntity)
 
-    @Query("DELETE FROM bookmarks WHERE url = :url")
-    suspend fun deleteByUrl(url: String)
+    @Query("DELETE FROM bookmarks WHERE url = :url AND secretOnly = :secret")
+    suspend fun deleteByUrl(url: String, secret: Boolean)
 
     @Query("SELECT EXISTS(SELECT 1 FROM bookmarks WHERE url = :url AND secretOnly = :secret)")
     suspend fun exists(url: String, secret: Boolean): Boolean

@@ -2,6 +2,8 @@
 <full-backup-content>
     <exclude domain="sharedpref" path="makay_password_vault.xml" />
     <exclude domain="sharedpref" path="makay_wg_secure.xml" />
+    <exclude domain="sharedpref" path="makay_secret_secure.xml" />
     <exclude domain="sharedpref" path="makay_password_vault_fallback.xml" />
     <exclude domain="sharedpref" path="makay_wg_secure_fallback.xml" />
+    <exclude domain="sharedpref" path="makay_secret_secure_fallback.xml" />
 </full-backup-content>
