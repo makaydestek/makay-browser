@@ -138,8 +138,11 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     /** Kullanıcının «Yine de aç» ile onayladığı host'lar (oturum boyu). */
     private val unsafeAllowHosts = ConcurrentHashMap.newKeySet<String>()
 
-    /** Sekme başına WebView geri/ileri geçmişi. */
+    /** Sekme başına WebView geri/ileri geçmişi (LRU evict / restore). */
     private val webViewStates = ConcurrentHashMap<String, Bundle>()
+
+    /** Havuzda canlı tutulan sekme id'leri. */
+    private val liveWebViews = ConcurrentHashMap.newKeySet<String>()
 
     val bookmarks = db.bookmarks().observe(false)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -241,11 +244,29 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         webViewStates[tabId] = bundle
     }
 
-    fun takeWebViewState(tabId: String): Bundle? = webViewStates[tabId]
+    fun takeWebViewState(tabId: String): Bundle? = webViewStates.remove(tabId)
 
     fun clearWebViewState(tabId: String) {
         webViewStates.remove(tabId)
+        liveWebViews.remove(tabId)
     }
+
+    fun markWebViewLive(tabId: String) {
+        liveWebViews.add(tabId)
+    }
+
+    fun unmarkWebViewLive(tabId: String) {
+        liveWebViews.remove(tabId)
+    }
+
+    fun liveWebViewIds(): Set<String> = liveWebViews.toSet()
+
+    fun clearLiveWebViews() {
+        liveWebViews.clear()
+    }
+
+    fun hasLiveOrSavedWebView(tabId: String): Boolean =
+        tabId in liveWebViews || webViewStates.containsKey(tabId)
 
     fun isUnsafeAllowed(url: String): Boolean {
         val host = Uri.parse(url).host?.lowercase(Locale.US) ?: return false
@@ -765,14 +786,13 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 else -> tabs.last().id
             }
             val activeUrl = tabs.firstOrNull { it.id == active }?.url.orEmpty()
-            val hasState = webViewStates.containsKey(active)
+            val keep = hasLiveOrSavedWebView(active)
             state.copy(
                 tabs = tabs,
                 activeTabId = active,
                 addressText = activeUrl,
-                pendingLoadUrl = if (hasState) null else activeUrl.takeIf { it.isNotBlank() },
-                sheet = BrowserSheet.Tabs,
-                webReloadToken = System.currentTimeMillis()
+                pendingLoadUrl = if (keep) null else activeUrl.takeIf { it.isNotBlank() },
+                sheet = BrowserSheet.Tabs
             )
         }
         persistSession()
@@ -780,6 +800,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     fun closeAllTabs() {
         webViewStates.clear()
+        liveWebViews.clear()
         val tab = homeTab(secret = _ui.value.secretMode)
         _ui.update {
             it.copy(
@@ -795,15 +816,14 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     fun selectTab(id: String) {
         val tab = _ui.value.tabs.firstOrNull { it.id == id } ?: return
-        val hasState = webViewStates.containsKey(id)
+        val keep = hasLiveOrSavedWebView(id)
         _ui.update {
             it.copy(
                 activeTabId = id,
                 addressText = tab.url,
                 sheet = BrowserSheet.None,
-                // Kayıtlı WebView geçmişi varsa yeniden loadUrl yapma
-                pendingLoadUrl = if (hasState) null else tab.url.ifBlank { null },
-                webReloadToken = System.currentTimeMillis()
+                // Canlı WebView veya kayıtlı state varsa yeniden loadUrl yapma
+                pendingLoadUrl = if (keep) null else tab.url.ifBlank { null }
             )
         }
         persistSession()
@@ -814,6 +834,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             viewModelScope.launch(Dispatchers.IO) { db.history().clearSecret() }
             clearSecretWebData()
             webViewStates.clear()
+            liveWebViews.clear()
             val tab = homeTab(secret = false)
             _ui.update {
                 it.copy(
@@ -830,6 +851,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             persistSession()
             sessionStore.clear()
             webViewStates.clear()
+            liveWebViews.clear()
             val tab = homeTab(secret = true)
             _ui.update {
                 it.copy(
