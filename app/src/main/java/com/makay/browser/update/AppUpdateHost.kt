@@ -104,11 +104,13 @@ fun AppUpdateHost(
                     )
                     Text(
                         "Güncelleme yalnızca resmi GitHub Releases’ten indirilir. " +
-                            "Kurulumdan önce paket adı, imza ve SHA-256 doğrulanır.",
+                            "Kurulumdan önce paket adı, imza ve (varsa) SHA-256 doğrulanır.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    if (update.releaseNotes.isNotBlank()) {
+                    if (update.releaseNotes.isNotBlank() &&
+                        !update.releaseNotes.equals("null", ignoreCase = true)
+                    ) {
                         Text(
                             update.releaseNotes,
                             style = MaterialTheme.typography.bodySmall,

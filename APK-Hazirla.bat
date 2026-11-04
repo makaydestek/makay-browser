@@ -10,7 +10,7 @@ REM   2) VERSION.txt surumunu artir
 REM   3) Release APK derle  -> APK\MakayBrowser_vX.Y.Z.apk + .sha256
 REM   4) Surum degisikligini commit et + depoya it (push)
 REM   5) GitHub Release olustur + APK/SHA yukle
-REM   6) Eski release'leri budar (KEEP_RELEASES kadar son surum kalir)
+REM   6) Eski release ve etiketleri siler (yalnizca yeni surum kalir)
 REM
 REM  Gereksinim: git, gh (winget install GitHub.cli), gh auth login
 REM  Guncel giris: Gh-Giris.bat
@@ -30,7 +30,6 @@ set "BUMP_PS1=%PROJECT_DIR%\tools\bump-version.ps1"
 set "READ_PS1=%PROJECT_DIR%\tools\read-version.ps1"
 set "VERSION_FILE=%PROJECT_DIR%\VERSION.txt"
 set "REPO=makaydestek/makay-browser"
-set "KEEP_RELEASES=5"
 set "NOPAUSE=0"
 if /i "%~1"=="/nopause" set "NOPAUSE=1"
 
@@ -188,6 +187,8 @@ if not exist "!APK_TARGET!" (
     echo  !APK_TARGET!
     goto :END_FAIL
 )
+powershell -NoProfile -ExecutionPolicy Bypass -File "%PROJECT_DIR%\tools\verify-apk-version.ps1" -ApkPath "!APK_TARGET!" -ExpectedVersion "!VERSION!"
+if errorlevel 1 goto :END_FAIL
 if not exist "!SHA_TARGET!" (
     echo [UYARI] SHA dosyasi yok, olusturuluyor...
     powershell -NoProfile -ExecutionPolicy Bypass -Command ^
@@ -324,26 +325,17 @@ if not "!REL_ERR!"=="0" (
 echo  [OK] https://github.com/%REPO%/releases/tag/!TAG!
 echo.
 
-echo Eski GitHub surumleri budaniyor (son !KEEP_RELEASES! release tutulur)...
+echo Eski GitHub surumleri siliniyor (yalnizca !TAG! kalir)...
 set "TAGS_FILE=%TEMP%\makay-browser-tags.txt"
-set "KEEP_FILE=%TEMP%\makay-browser-keep-tags.txt"
-set "ALL_TAGS=%TEMP%\makay-all-tags.txt"
+set "ALL_TAGS=%TEMP%\makay-browser-all-tags.txt"
 
-REM Yeni olandan eskiye sirali tag listesi; ilk KEEP_RELEASES korunur.
-gh release list --repo %REPO% --limit 100 --json tagName,createdAt -q "sort_by(.createdAt) | reverse | .[].tagName" > "!TAGS_FILE!" 2>nul
-if not exist "!TAGS_FILE!" (
-    gh release list --repo %REPO% --json tagName -q ".[].tagName" > "!TAGS_FILE!" 2>nul
-)
+REM Once tum etiketleri topla; release'leri sil; sonra artik etiketleri temizle.
+gh api "repos/%REPO%/tags" --paginate --jq ".[].name" > "!ALL_TAGS!" 2>nul
 
-set /a KEEP_COUNT=0
-if exist "!KEEP_FILE!" del /q "!KEEP_FILE!" >nul 2>&1
+gh release list --repo %REPO% --limit 200 --json tagName -q ".[].tagName" > "!TAGS_FILE!" 2>nul
 if exist "!TAGS_FILE!" (
     for /f "usebackq delims=" %%T in ("!TAGS_FILE!") do (
-        set /a KEEP_COUNT+=1
-        if !KEEP_COUNT! LEQ !KEEP_RELEASES! (
-            echo %%T>> "!KEEP_FILE!"
-            echo  + tutuluyor: %%T
-        ) else (
+        if /i not "%%T"=="!TAG!" (
             gh release delete "%%T" --repo %REPO% --yes --cleanup-tag >nul 2>&1
             if errorlevel 1 (
                 echo  [UYARI] release silinemedi: %%T
@@ -354,24 +346,19 @@ if exist "!TAGS_FILE!" (
     )
     del /q "!TAGS_FILE!" >nul 2>&1
 )
-
-REM Korunanlar disindaki orphan tag'leri temizle
-gh api "repos/%REPO%/tags" --paginate --jq ".[].name" > "!ALL_TAGS!" 2>nul
 if exist "!ALL_TAGS!" (
     for /f "usebackq delims=" %%T in ("!ALL_TAGS!") do (
-        set "KEEP_THIS=0"
-        if /i "%%T"=="!TAG!" set "KEEP_THIS=1"
-        if exist "!KEEP_FILE!" (
-            findstr /i /x /c:"%%T" "!KEEP_FILE!" >nul 2>&1 && set "KEEP_THIS=1"
-        )
-        if "!KEEP_THIS!"=="0" (
+        if /i not "%%T"=="!TAG!" (
             gh api -X DELETE "repos/%REPO%/git/refs/tags/%%T" >nul 2>&1
-            if not errorlevel 1 echo  - orphan tag silindi: %%T
+            if errorlevel 1 (
+                echo  [UYARI] tag silinemedi: %%T
+            ) else (
+                echo  - tag silindi: %%T
+            )
         )
     )
     del /q "!ALL_TAGS!" >nul 2>&1
 )
-if exist "!KEEP_FILE!" del /q "!KEEP_FILE!" >nul 2>&1
 echo.
 
 if "!NOPAUSE!"=="0" start "" explorer "%APK_DIR%"
