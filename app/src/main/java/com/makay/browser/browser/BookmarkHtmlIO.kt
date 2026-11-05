@@ -59,7 +59,8 @@ object BookmarkHtmlIO {
                 lower.startsWith("<a ", i) ||
                     lower.startsWith("<a\t", i) ||
                     lower.startsWith("<a\n", i) ||
-                    lower.startsWith("<a\r", i) -> {
+                    lower.startsWith("<a\r", i) ||
+                    lower.startsWith("<a>", i) -> {
                     val tagEnd = doc.indexOf('>', i)
                     if (tagEnd < 0) {
                         i++
@@ -158,9 +159,13 @@ object BookmarkHtmlIO {
     }
 
     private fun extractHref(tag: String): String? {
-        val m = Regex("""href\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE).find(tag)
-            ?: return null
-        return decodeHtml(m.groupValues[1])
+        // "url" | 'url' | url (tırnaksız — bazı OEM dışa aktarımları)
+        val m = Regex(
+            """href\s*=\s*(?:["']([^"']+)["']|([^\s>]+))""",
+            RegexOption.IGNORE_CASE
+        ).find(tag) ?: return null
+        val raw = m.groupValues[1].ifBlank { m.groupValues[2] }
+        return decodeHtml(raw)
     }
 
     private fun stripTags(s: String): String =

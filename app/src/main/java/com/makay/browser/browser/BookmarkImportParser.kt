@@ -21,15 +21,16 @@ object BookmarkImportParser {
         fileNameHint: String = ""
     ): List<ImportedBookmark> {
         val raw = text.trim().removePrefix("\uFEFF")
+            .replace("\u0000", "") // UTF-16 artıklarından kalan null’lar
         if (raw.isBlank()) return emptyList()
 
-        // 1) Netscape / HTML (uzantı .txt olsa bile)
+        // 1) Netscape / HTML (uzantı .txt olsa bile — Samsung/Chrome)
         if (looksLikeHtmlBookmarks(raw)) {
             val htmlItems = BookmarkHtmlIO.parse(raw, preserveFolders, flatFolder)
             if (htmlItems.isNotEmpty()) return htmlItems
         }
 
-        // 2) Chrome/Firefox JSON
+        // 2) Chrome/Firefox / Samsung Bookmarks JSON
         if (looksLikeBookmarkJson(raw)) {
             val jsonItems = parseChromeStyleJson(raw, preserveFolders, flatFolder)
             if (jsonItems.isNotEmpty()) return jsonItems
@@ -39,16 +40,56 @@ object BookmarkImportParser {
         val plain = parsePlainText(raw, flatFolder)
         if (plain.isNotEmpty()) return plain
 
-        // 4) Son çare: HTML regex (kırık/eksik Netscape)
-        if (raw.contains("<a", true) && raw.contains("href", true)) {
-            return BookmarkHtmlIO.parse(raw, preserveFolders, flatFolder)
+        // 4) Kırık HTML — BookmarkHtmlIO bir kez daha
+        if (raw.contains("href", true)) {
+            val htmlItems = BookmarkHtmlIO.parse(raw, preserveFolders, flatFolder)
+            if (htmlItems.isNotEmpty()) return htmlItems
         }
 
-        // Dosya adı ipucu yalnızca teşhis için; içerik boşsa boş dön
-        if (fileNameHint.isNotBlank() && plain.isEmpty()) {
-            return emptyList()
-        }
+        // 5) Son çare: dosyadaki tüm http(s) URL’lerini tara
+        val scraped = scrapeAllHttpUrls(raw, flatFolder)
+        if (scraped.isNotEmpty()) return scraped
+
         return emptyList()
+    }
+
+    /** Her türlü dışa aktarımdan URL kurtarma. */
+    fun scrapeAllHttpUrls(text: String, flatFolder: String = "Genel"): List<ImportedBookmark> {
+        val folder = flatFolder.ifBlank { "Genel" }
+        val out = LinkedHashMap<String, ImportedBookmark>()
+        val pattern = Regex(
+            """(?i)(?:href\s*=\s*["']?)?(https?://[^\s"'<>\\]+)|(?:["']url["']\s*:\s*["'])(https?://[^"']+)"""
+        )
+        pattern.findAll(text).forEach { m ->
+            val rawUrl = (m.groupValues.getOrNull(1)?.takeIf { it.isNotBlank() }
+                ?: m.groupValues.getOrNull(2).orEmpty())
+                .trim()
+                .trimEnd(',', ';', '.', ')', ']', '}', '\\')
+            val url = sanitizeUrl(rawUrl) ?: return@forEach
+            val key = url.lowercase()
+            if (key in out) return@forEach
+            out[key] = ImportedBookmark(UrlUtils.displayHost(url), url, folder)
+        }
+        // www. örnekleri (şemasız)
+        Regex("""(?i)(?<![/@\w])(www\.[^\s"'<>]+)""").findAll(text).forEach { m ->
+            val url = sanitizeUrl("https://${m.groupValues[1].trimEnd(',', ';', '.')}") ?: return@forEach
+            out.putIfAbsent(url.lowercase(), ImportedBookmark(UrlUtils.displayHost(url), url, folder))
+        }
+        return out.values.toList()
+    }
+
+    private fun sanitizeUrl(url: String): String? {
+        var u = url.trim()
+        // HTML entity
+        u = u.replace("&amp;", "&")
+        // Kırpık tırnak / entity kalıntısı
+        u = u.removeSuffix("&quot;").removeSuffix("&#39;")
+        if (!u.startsWith("http://", true) && !u.startsWith("https://", true)) return null
+        // javascript / data değil
+        if (u.contains("javascript:", true)) return null
+        // Mantıklı uzunluk
+        if (u.length < 10 || u.length > 2048) return null
+        return u
     }
 
     fun looksLikeHtmlBookmarks(text: String): Boolean {

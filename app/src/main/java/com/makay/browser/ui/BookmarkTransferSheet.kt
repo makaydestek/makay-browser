@@ -64,15 +64,15 @@ fun BookmarkTransferSheet(vm: BrowserViewModel) {
     var lastBrowserLabel by remember { mutableStateOf("Genel") }
     val busy by vm.bookmarkTransferBusy.collectAsState()
     val needFile by vm.bookmarkTransferNeedFile.collectAsState()
+    val transferStatus by vm.bookmarkTransferStatus.collectAsState()
 
     LaunchedEffect(Unit) {
         browsers = InstalledBrowsers.list(context)
+        vm.clearBookmarkTransferStatus()
     }
 
-    val importLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
+    fun startImport(uri: Uri?) {
+        if (uri == null) return
         runCatching {
             context.contentResolver.takePersistableUriPermission(
                 uri,
@@ -86,22 +86,40 @@ fun BookmarkTransferSheet(vm: BrowserViewModel) {
         )
     }
 
+    // OpenDocument: kalıcı izin; bazı OEM’lerde Downloads filtreleri kısıtlı
+    val importOpenDoc = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri -> startImport(uri) }
+
+    // GetContent: Samsung/Chrome İndirilenler için daha güvenilir
+    val importGetContent = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri -> startImport(uri) }
+
+    fun launchFilePicker() {
+        // Önce GetContent (*/*) — .txt/.html seçimi Samsung’da daha az takılır
+        runCatching { importGetContent.launch("*/*") }
+            .onFailure {
+                importOpenDoc.launch(
+                    arrayOf(
+                        "text/html",
+                        "text/plain",
+                        "text/*",
+                        "application/json",
+                        "application/octet-stream",
+                        "*/*"
+                    )
+                )
+            }
+    }
+
     // Tek tık başarısız olunca bir kez dosya seçici aç
     LaunchedEffect(needFile) {
         val label = needFile ?: return@LaunchedEffect
         if (label.isBlank()) return@LaunchedEffect
         lastBrowserLabel = label
         vm.clearBookmarkTransferNeedFile()
-        importLauncher.launch(
-            arrayOf(
-                "text/html",
-                "text/plain",
-                "text/*",
-                "application/json",
-                "application/octet-stream",
-                "*/*"
-            )
-        )
+        launchFilePicker()
     }
 
     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -208,16 +226,8 @@ fun BookmarkTransferSheet(vm: BrowserViewModel) {
         OutlinedButton(
             onClick = {
                 vm.clearBookmarkTransferNeedFile()
-                importLauncher.launch(
-                    arrayOf(
-                        "text/html",
-                        "text/plain",
-                        "text/*",
-                        "application/json",
-                        "application/octet-stream",
-                        "*/*"
-                    )
-                )
+                vm.clearBookmarkTransferStatus()
+                launchFilePicker()
             },
             enabled = !busy,
             modifier = Modifier.fillMaxWidth()
@@ -226,8 +236,24 @@ fun BookmarkTransferSheet(vm: BrowserViewModel) {
             Spacer(Modifier.width(8.dp))
             Text("Dosyadan içe aktar (.html / .txt / .json)")
         }
+        if (!transferStatus.isNullOrBlank()) {
+            Text(
+                transferStatus.orEmpty(),
+                fontSize = 13.sp,
+                color = if (transferStatus!!.contains("başarısız", true) ||
+                    transferStatus!!.contains("yok", true)
+                ) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MakayPrimary
+                },
+                modifier = Modifier.padding(top = 10.dp)
+            )
+        }
         Text(
-            "Samsung Internet: Yer imleri → Menü → Dışa aktar → oluşan .txt veya .html dosyasını seçin.",
+            "Samsung/Chrome: İndirilenler’deki .txt veya .html dosyasını seçin. " +
+                "Dosya UTF-16 olsa bile okunur. Hâlâ boşsa dosyayı bir metin editöründe açıp " +
+                "içinde https:// satırları olduğundan emin olun.",
             fontSize = 11.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 6.dp)
