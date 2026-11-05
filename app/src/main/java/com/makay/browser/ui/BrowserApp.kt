@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -31,7 +32,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import kotlin.math.abs
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -353,91 +353,85 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                 )
             }
 
-            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                // Samsung: sol/sağ kenardan çek-bırak = Geri (geçmiş yoksa uygulamayı arka plana al)
-                val edgePx = with(LocalDensity.current) { 28.dp.toPx() }
-                var edgeDrag by remember { mutableFloatStateOf(0f) }
-                var fromLeft by remember { mutableStateOf(false) }
-                var fromRight by remember { mutableStateOf(false) }
-                val contentWidth = constraints.maxWidth.toFloat()
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                // WebView dikey kaydırması Compose pointerInput ile SARILMASIN
+                // (Samsung: kaydırma tamamen tarayıcı compositor'da)
+                if (tab.url.isBlank()) {
+                    QuickAccessHome(
+                        items = quickAccess,
+                        secret = ui.secretMode,
+                        ads = ui.adsBlocked,
+                        trackers = ui.trackersBlocked,
+                        onOpen = viewModel::openQuickAccess,
+                        onSearch = viewModel::submitAddress,
+                        onPin = viewModel::pinQuickAccess,
+                        onDelete = viewModel::deleteQuickAccess,
+                        onAdd = viewModel::addQuickAccess,
+                        onUpdate = viewModel::updateQuickAccess,
+                        onMove = viewModel::moveQuickAccess
+                    )
+                } else {
+                    BrowserWebView(
+                        modifier = Modifier.fillMaxSize(),
+                        viewModel = viewModel,
+                        tabId = tab.id,
+                        openTabIds = ui.tabs.map { it.id }.toSet(),
+                        url = tab.url,
+                        desktopMode = desktop || tab.desktopMode,
+                        javascriptEnabled = jsEnabled,
+                        blockPopups = blockPopups,
+                        reloadToken = ui.webReloadToken,
+                        pendingLoadUrl = ui.pendingLoadUrl,
+                        pendingJs = ui.pendingJs,
+                        pendingFind = ui.pendingFind,
+                        pendingFindNav = ui.pendingFindNav,
+                        pendingNav = ui.pendingNav,
+                        pendingScroll = ui.pendingScroll,
+                        textZoom = textZoom,
+                        onConsumeLoad = viewModel::consumePendingLoad,
+                        onConsumeJs = viewModel::consumePendingJs,
+                        onConsumeFind = viewModel::consumePendingFind,
+                        onConsumeFindNav = viewModel::consumePendingFindNav,
+                        onConsumeNav = viewModel::consumePendingNav,
+                        onConsumeScroll = viewModel::consumePendingScroll,
+                        onWebViewReady = { w -> if (webRef !== w) webRef = w }
+                    )
+                }
 
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .pointerInput(contentWidth, tab.canGoBack, ui.sheet, ui.findBarVisible) {
-                            detectHorizontalDragGestures(
-                                onDragStart = { offset ->
-                                    fromLeft = offset.x <= edgePx
-                                    fromRight = offset.x >= contentWidth - edgePx
-                                    edgeDrag = 0f
-                                },
-                                onHorizontalDrag = { _, amount ->
-                                    if (fromLeft || fromRight) edgeDrag += amount
-                                },
-                                onDragEnd = {
-                                    val enough = abs(edgeDrag) > 72f
-                                    val backGesture =
-                                        (fromLeft && edgeDrag > 72f) ||
-                                            (fromRight && edgeDrag < -72f) ||
-                                            ((fromLeft || fromRight) && enough)
-                                    if (backGesture) handleBackLikeSamsung()
-                                    fromLeft = false
-                                    fromRight = false
-                                    edgeDrag = 0f
-                                },
-                                onDragCancel = {
-                                    fromLeft = false
-                                    fromRight = false
-                                    edgeDrag = 0f
-                                }
-                            )
-                        }
-                ) {
-                    if (tab.url.isBlank()) {
-                        QuickAccessHome(
-                            items = quickAccess,
-                            secret = ui.secretMode,
-                            ads = ui.adsBlocked,
-                            trackers = ui.trackersBlocked,
-                            onOpen = viewModel::openQuickAccess,
-                            onSearch = viewModel::submitAddress,
-                            onPin = viewModel::pinQuickAccess,
-                            onDelete = viewModel::deleteQuickAccess,
-                            onAdd = viewModel::addQuickAccess,
-                            onUpdate = viewModel::updateQuickAccess,
-                            onMove = viewModel::moveQuickAccess
-                        )
-                    } else {
-                        // PullToRefreshBox, AndroidView içindeki WebView dikey kaydırmasını
-                        // (Google onay ekranı dahil) yutuyor. Samsung gibi parmakla kaydırma
-                        // için WebView’i sarmalamıyoruz; yenileme araç çubuğundan yapılır.
-                        BrowserWebView(
-                            modifier = Modifier.fillMaxSize(),
-                            viewModel = viewModel,
-                            tabId = tab.id,
-                            openTabIds = ui.tabs.map { it.id }.toSet(),
-                            url = tab.url,
-                            desktopMode = desktop || tab.desktopMode,
-                            javascriptEnabled = jsEnabled,
-                            blockPopups = blockPopups,
-                            reloadToken = ui.webReloadToken,
-                            pendingLoadUrl = ui.pendingLoadUrl,
-                            pendingJs = ui.pendingJs,
-                            pendingFind = ui.pendingFind,
-                            pendingFindNav = ui.pendingFindNav,
-                            pendingNav = ui.pendingNav,
-                            pendingScroll = ui.pendingScroll,
-                            textZoom = textZoom,
-                            onConsumeLoad = viewModel::consumePendingLoad,
-                            onConsumeJs = viewModel::consumePendingJs,
-                            onConsumeFind = viewModel::consumePendingFind,
-                            onConsumeFindNav = viewModel::consumePendingFindNav,
-                            onConsumeNav = viewModel::consumePendingNav,
-                            onConsumeScroll = viewModel::consumePendingScroll,
-                            onWebViewReady = { w -> if (webRef !== w) webRef = w }
+                // Kenar geri jesti: yalnızca 20dp şerit — tüm ekranı yakalamaz
+                val edgeMod = Modifier
+                    .fillMaxHeight()
+                    .width(20.dp)
+                    .align(Alignment.CenterStart)
+                    .pointerInput(tab.canGoBack, ui.sheet) {
+                        var drag = 0f
+                        detectHorizontalDragGestures(
+                            onHorizontalDrag = { _, dx -> drag += dx },
+                            onDragEnd = {
+                                if (drag > 72f) handleBackLikeSamsung()
+                                drag = 0f
+                            },
+                            onDragCancel = { drag = 0f }
                         )
                     }
-                }
+                Box(edgeMod)
+                Box(
+                    Modifier
+                        .fillMaxHeight()
+                        .width(20.dp)
+                        .align(Alignment.CenterEnd)
+                        .pointerInput(tab.canGoBack, ui.sheet) {
+                            var drag = 0f
+                            detectHorizontalDragGestures(
+                                onHorizontalDrag = { _, dx -> drag += dx },
+                                onDragEnd = {
+                                    if (drag < -72f) handleBackLikeSamsung()
+                                    drag = 0f
+                                },
+                                onDragCancel = { drag = 0f }
+                            )
+                        }
+                )
 
                 // Samsung: kaydırırken üste/alta git
                 if (tab.url.isNotBlank() && showScrollFabs) {

@@ -55,9 +55,20 @@ class AdBlockEngine(context: Context) {
         trackersBlocked = 0
     }
 
+    /**
+     * O(alan adı derinliği) — listedeki her host için endsWith taraması YAPMAZ.
+     * Kaydırırken lazy-load isteklerinde Samsung kadar hafif kalmak için kritik.
+     */
     private fun matches(host: String, set: Set<String>): Boolean {
         if (host in set) return true
-        return set.any { host == it || host.endsWith(".$it") }
+        var start = 0
+        while (true) {
+            val dot = host.indexOf('.', start)
+            if (dot < 0 || dot >= host.length - 1) return false
+            val suffix = host.substring(dot + 1)
+            if (suffix in set) return true
+            start = dot + 1
+        }
     }
 
     companion object {

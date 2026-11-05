@@ -80,30 +80,18 @@ object PageBridgeScript {
         })();
     """.trimIndent()
 
+    /**
+     * Kaydırma dinleyicisi YOK — Samsung gibi kaydırma WebView compositor'da kalsın.
+     * FAB için native [WebView.setOnScrollChangeListener] kullanılır (JS köprüsü yok).
+     */
     fun watchers(captureLogin: Boolean, videoAutoplayDelayMs: Int = 1500): String = buildString {
         append(ssoAssist())
         append(VideoLazyPlayScript.enable(videoAutoplayDelayMs))
-        append(
-            """
-            (function(){
-              if (window.__makayWatch) return;
-              window.__makayWatch = true;
-              var last = 0;
-              var lastShow = null;
-              window.addEventListener('scroll', function(){
-                var y = (window.scrollY || window.pageYOffset || 0) | 0;
-                var now = Date.now();
-                if (now - last < 300) return;
-                var show = y > 360;
-                if (lastShow === show) return;
-                last = now;
-                lastShow = show;
-                try { MakayBridge.onScroll(y); } catch (e) {}
-              }, {passive:true});
-            """.trimIndent()
-        )
-        if (captureLogin) append(LOGIN)
-        append("})();")
+        if (captureLogin) {
+            append("(function(){ if (window.__makayWatch) return; window.__makayWatch = true;")
+            append(LOGIN)
+            append("})();")
+        }
     }
 
     private const val LOGIN = """

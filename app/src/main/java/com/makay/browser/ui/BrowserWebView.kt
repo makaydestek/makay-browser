@@ -9,11 +9,13 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
+import android.os.Build
 import android.os.Message
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import java.io.InputStream
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.PermissionRequest
@@ -53,7 +55,6 @@ import com.makay.browser.data.TrackingProtection
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import java.io.ByteArrayInputStream
 
 /**
  * Sekme başına WebView havuzu: aktif sekme görünür, diğerleri bellekte GONE.
@@ -162,6 +163,10 @@ fun BrowserWebView(
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
             setBackgroundColor(android.graphics.Color.WHITE)
+            // Samsung/Chromium gibi GPU katmanı — yazılım çizimi kaydırmayı dondurur
+            setLayerType(View.LAYER_TYPE_HARDWARE, null)
+            isVerticalScrollBarEnabled = true
+            overScrollMode = View.OVER_SCROLL_NEVER
             settings.javaScriptEnabled = javascriptEnabled
             settings.domStorageEnabled = true
             settings.databaseEnabled = true
@@ -179,10 +184,19 @@ fun BrowserWebView(
             settings.allowFileAccess = false
             settings.allowContentAccess = true
             settings.textZoom = textZoom.coerceIn(50, 200)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                settings.safeBrowsingEnabled = false // kendi SafeBrowsing katmanımız var
+            }
             CookieManager.getInstance().setAcceptCookie(true)
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, allowThirdPartyCookies(viewModel))
             addJavascriptInterface(bridge, "MakayBridge")
             applyUa(desktopMode, defaultUa)
+            // FAB için native kaydırma — JS→Kotlin köprüsü YOK (Samsung yolu)
+            setOnScrollChangeListener { _, _, scrollY, _, _ ->
+                if (viewModel.ui.value.activeTabId == tab) {
+                    viewModel.onScrollY(scrollY)
+                }
+            }
 
             webChromeClient = object : WebChromeClient() {
                 override fun onProgressChanged(view: WebView?, newProgress: Int) {
@@ -462,11 +476,8 @@ fun BrowserWebView(
                 ): WebResourceResponse? {
                     val u = request?.url?.toString() ?: return null
                     if (viewModel.shouldBlockRequest(u)) {
-                        return WebResourceResponse(
-                            "text/plain",
-                            "utf-8",
-                            ByteArrayInputStream(ByteArray(0))
-                        )
+                        // Her engellemede yeni boş dizi ayırma → GC / kaydırma jank
+                        return WebResourceResponse("text/plain", "utf-8", EmptyBodyStream())
                     }
                     return null
                 }
@@ -892,6 +903,14 @@ private class WebViewChromeBridge {
 }
 
 private const val POPUP_HOST_TAG = "makay_oauth_popup_host"
+
+/** Paylaşılan boş gövde — ByteArray(0) tahsisini önler */
+private class EmptyBodyStream : InputStream() {
+    override fun read(): Int = -1
+    override fun read(b: ByteArray, off: Int, len: Int): Int = -1
+    override fun available(): Int = 0
+    override fun close() = Unit
+}
 
 /**
  * Google popup: 'ui' = mail/şifre formu var, 'empty' = boş bitiş, 'ok' = içerik var.
