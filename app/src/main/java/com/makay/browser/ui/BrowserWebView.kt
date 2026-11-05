@@ -6,8 +6,13 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Message
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
@@ -23,6 +28,9 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.net.http.SslError
 import android.widget.FrameLayout
+import android.widget.ImageButton
+import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
@@ -132,6 +140,7 @@ fun BrowserWebView(
         holder.fileLauncher = fileLauncher
         holder.permLauncher = permLauncher
         onDispose {
+            holder.dismissOauthPopup()
             runCatching { fileLauncher.unregister() }
             runCatching { permLauncher.unregister() }
             pool.destroyAll()
@@ -156,7 +165,8 @@ fun BrowserWebView(
             settings.loadsImagesAutomatically = !viewModel.prefs.dataSaver.value
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             settings.setSupportMultipleWindows(true)
-            settings.javaScriptCanOpenWindowsAutomatically = !blockPopups
+            // SSO (Google ile giriş) window.open gerektirir; spam onCreateWindow'da elenir.
+            settings.javaScriptCanOpenWindowsAutomatically = true
             settings.mediaPlaybackRequiresUserGesture = true
             settings.builtInZoomControls = true
             settings.displayZoomControls = false
@@ -252,56 +262,83 @@ fun BrowserWebView(
                     isUserGesture: Boolean,
                     resultMsg: Message?
                 ): Boolean {
+                    // Reklam pop-up'ları: jest yoksa engelle. Google ile giriş kullanıcı jestiyle gelir.
                     if (blockPopups && !isUserGesture) return false
                     val parent = view ?: return false
                     val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
-                    // Popup WebView tam ayarlı olmalı; aksi halde OAuth JS çalışmaz.
-                    // Google / Apple girişleri yeni sekmede opener kaybedip beyaz sayfada kalır → aynı sekmede aç.
-                    val temp = WebView(ctx).apply {
+                    val root = containerRef[0] ?: (parent.parent as? FrameLayout) ?: return false
+
+                    // Kritik: popup ayrı WebView'de KALMALI (window.opener).
+                    // Ana sekmeye/yeni sekmeye taşımak Google SSO'yu beyaz sayfada bırakır.
+                    holder.dismissOauthPopup()
+                    val host = holder.ensurePopupHost(root)
+                    val popup = WebView(ctx).apply {
+                        layoutParams = FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                        setBackgroundColor(Color.WHITE)
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
+                        settings.databaseEnabled = true
                         settings.setSupportMultipleWindows(false)
+                        settings.javaScriptCanOpenWindowsAutomatically = true
+                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                         CookieManager.getInstance().setAcceptCookie(true)
-                        CookieManager.getInstance().setAcceptThirdPartyCookies(
-                            this, allowThirdPartyCookies(viewModel)
-                        )
+                        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                         applyUa(desktopMode, defaultUa)
-                        webViewClient = object : WebViewClient() {
-                            private fun adopt(u: String) {
-                                if (u.isBlank() || u.startsWith("about:", true)) return
-                                if (isAuthOrAccountUrl(u)) {
-                                    parent.post { parent.loadUrl(u) }
-                                } else {
-                                    viewModel.newTab(u)
-                                }
+                        webChromeClient = object : WebChromeClient() {
+                            override fun onCloseWindow(window: WebView?) {
+                                holder.dismissOauthPopup()
                             }
-
+                        }
+                        webViewClient = object : WebViewClient() {
                             override fun shouldOverrideUrlLoading(
                                 v: WebView?,
                                 request: WebResourceRequest?
                             ): Boolean {
                                 val u = request?.url?.toString().orEmpty()
-                                if (handleNonHttpUrl(ctx, parent, u)) return true
-                                adopt(u)
-                                return true
+                                if (handleNonHttpUrl(ctx, this@apply, u)) return true
+                                if (finishOauthIfReturnedToSite(parent, u) {
+                                        holder.dismissOauthPopup()
+                                    }
+                                ) {
+                                    return true
+                                }
+                                // Popup içinde yükle — opener ilişkisi bozulmasın
+                                return false
                             }
 
-                            override fun onPageStarted(v: WebView?, pageUrl: String?, favicon: Bitmap?) {
+                            override fun onPageFinished(v: WebView?, pageUrl: String?) {
                                 val u = pageUrl.orEmpty()
-                                if (u.isNotBlank() && !u.startsWith("about:", true)) {
-                                    adopt(u)
-                                    v?.stopLoading()
+                                CookieManager.getInstance().flush()
+                                if (finishOauthIfReturnedToSite(parent, u) {
+                                        holder.dismissOauthPopup()
+                                    }
+                                ) {
+                                    return
+                                }
+                                if (isOauthTerminalPage(u)) {
+                                    // postMessage + window.close için kısa süre tanı
+                                    v?.postDelayed({
+                                        if (holder.popupWebView === v) holder.dismissOauthPopup()
+                                    }, 500)
                                 }
                             }
                         }
                     }
-                    transport.webView = temp
+                    holder.attachOauthPopup(host, popup, onClose = { holder.dismissOauthPopup() })
+                    transport.webView = popup
                     resultMsg.sendToTarget()
                     return true
                 }
 
                 override fun onCloseWindow(window: WebView?) {
-                    window?.destroy()
+                    if (window != null && window === holder.popupWebView) {
+                        holder.dismissOauthPopup()
+                    } else {
+                        window?.destroy()
+                    }
                 }
             }
 
@@ -371,13 +408,22 @@ fun BrowserWebView(
 
                 override fun onPageFinished(view: WebView?, pageUrl: String?) {
                     bridge.pageOrigin = pageUrl.orEmpty()
+                    val finishedUrl = pageUrl.orEmpty()
                     // SSO sonrası çerezlerin kalıcı yazılması (Google oturumu)
-                    if (isAuthOrAccountUrl(pageUrl.orEmpty())) {
+                    if (isAuthOrAccountUrl(finishedUrl) || isOauthTerminalPage(finishedUrl)) {
                         CookieManager.getInstance().flush()
+                    }
+                    // Aynı sekmede OAuth terminal sayfasında kaldıysa geri dön
+                    if (isOauthTerminalPage(finishedUrl) && view?.canGoBack() == true) {
+                        view.postDelayed({
+                            if (view.url?.let { isOauthTerminalPage(it) } == true && view.canGoBack()) {
+                                view.goBack()
+                            }
+                        }, 700)
                     }
                     if (viewModel.ui.value.activeTabId != tab) return
                     viewModel.onPageFinished(
-                        url = pageUrl.orEmpty(),
+                        url = finishedUrl,
                         title = view?.title.orEmpty(),
                         canBack = view?.canGoBack() == true,
                         canForward = view?.canGoForward() == true
@@ -457,11 +503,14 @@ fun BrowserWebView(
             pool.destroyMissing(openTabIds)
             val wv = ensureWebView(tabId, url)
             wv.settings.javaScriptEnabled = javascriptEnabled
+            wv.settings.javaScriptCanOpenWindowsAutomatically = true
+            wv.settings.setSupportMultipleWindows(true)
             wv.settings.loadsImagesAutomatically = !viewModel.prefs.dataSaver.value
             wv.settings.textZoom = textZoom.coerceIn(50, 200)
             CookieManager.getInstance().setAcceptThirdPartyCookies(wv, allowThirdPartyCookies(viewModel))
             wv.applyUa(desktopMode, defaultUa)
             pool.showOnly(container, tabId)
+            holder.keepPopupHostOnTop(container)
             onWebViewReady(wv)
         }
     )
@@ -473,9 +522,11 @@ fun BrowserWebView(
     }
 
     LaunchedEffect(tabId) {
+        holder.dismissOauthPopup()
         val container = containerRef[0] ?: return@LaunchedEffect
         val wv = ensureWebView(tabId, url)
         pool.showOnly(container, tabId)
+        holder.keepPopupHostOnTop(container)
         onWebViewReady(wv)
     }
 
@@ -554,6 +605,161 @@ private class WebViewChromeBridge {
     var permLauncher: androidx.activity.result.ActivityResultLauncher<Array<String>>? = null
     var geoCallback: GeolocationPermissions.Callback? = null
     var geoOrigin: String? = null
+    var popupHost: FrameLayout? = null
+    var popupWebView: WebView? = null
+
+    fun ensurePopupHost(root: FrameLayout): FrameLayout {
+        val existing = popupHost
+        if (existing != null) {
+            if (existing.parent !== root) {
+                (existing.parent as? ViewGroup)?.removeView(existing)
+                root.addView(
+                    existing,
+                    FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                )
+            }
+            existing.visibility = View.VISIBLE
+            existing.bringToFront()
+            existing.elevation = 32f
+            return existing
+        }
+        val host = FrameLayout(root.context).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(Color.WHITE)
+            elevation = 32f
+            tag = POPUP_HOST_TAG
+        }
+        root.addView(host)
+        host.bringToFront()
+        popupHost = host
+        return host
+    }
+
+    fun keepPopupHostOnTop(root: FrameLayout) {
+        val host = popupHost ?: return
+        if (host.parent !== root) {
+            (host.parent as? ViewGroup)?.removeView(host)
+            root.addView(
+                host,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+        }
+        if (host.visibility == View.VISIBLE) {
+            host.bringToFront()
+            host.elevation = 32f
+        }
+    }
+
+    fun attachOauthPopup(host: FrameLayout, popup: WebView, onClose: () -> Unit) {
+        host.removeAllViews()
+        val bar = LinearLayout(host.context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(Color.parseColor("#F5F5F5"))
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(host, 8), dp(host, 4), dp(host, 4), dp(host, 4))
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(host, 48)
+            )
+            val title = TextView(host.context).apply {
+                text = "Google ile giriş"
+                setTextColor(Color.parseColor("#202124"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                typeface = Typeface.DEFAULT_BOLD
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val close = ImageButton(host.context).apply {
+                setImageResource(android.R.drawable.ic_menu_close_clear_cancel)
+                setBackgroundColor(Color.TRANSPARENT)
+                contentDescription = "Kapat"
+                setOnClickListener { onClose() }
+            }
+            addView(title)
+            addView(close)
+        }
+        val content = FrameLayout(host.context).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            ).also { it.topMargin = dp(host, 48) }
+            addView(popup)
+        }
+        host.addView(bar)
+        host.addView(content)
+        host.visibility = View.VISIBLE
+        host.bringToFront()
+        popupWebView = popup
+    }
+
+    fun dismissOauthPopup() {
+        val popup = popupWebView
+        popupWebView = null
+        runCatching {
+            popup?.stopLoading()
+            (popup?.parent as? ViewGroup)?.removeView(popup)
+            popup?.destroy()
+        }
+        popupHost?.let { host ->
+            host.removeAllViews()
+            host.visibility = View.GONE
+        }
+    }
+
+    private fun dp(host: View, value: Int): Int =
+        TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            value.toFloat(),
+            host.resources.displayMetrics
+        ).toInt()
+}
+
+private const val POPUP_HOST_TAG = "makay_oauth_popup_host"
+
+/** Google GIS «İşlem yapılıyor» sonrası boş/terminal sayfalar */
+private fun isOauthTerminalPage(url: String): Boolean {
+    if (url.isBlank()) return false
+    val lower = url.lowercase()
+    if (lower == "about:blank" || lower.startsWith("about:blank#")) return true
+    if ("/gsi/status" in lower) return true
+    if ("accounts.google.com" in lower && ("/gsi/" in lower || "oauth2/close" in lower)) {
+        return "status" in lower || "close" in lower || "done" in lower
+    }
+    return false
+}
+
+/**
+ * OAuth popup siteye geri döndüyse ana WebView'e alıp popup'ı kapat.
+ * Böylece oturum çerezleri / callback ana sayfada tamamlanır.
+ */
+private fun finishOauthIfReturnedToSite(
+    parent: WebView,
+    popupUrl: String,
+    dismiss: () -> Unit
+): Boolean {
+    if (popupUrl.isBlank() || popupUrl.startsWith("about:", true)) return false
+    if (isAuthOrAccountUrl(popupUrl)) return false
+    val parentUrl = parent.url.orEmpty()
+    if (parentUrl.isBlank()) return false
+    val parentHost = runCatching { Uri.parse(parentUrl).host?.lowercase() }.getOrNull() ?: return false
+    val popupHost = runCatching { Uri.parse(popupUrl).host?.lowercase() }.getOrNull() ?: return false
+    val sameSite = popupHost == parentHost ||
+        popupHost.endsWith(".$parentHost") ||
+        parentHost.endsWith(".$popupHost")
+    if (!sameSite) return false
+    parent.post {
+        parent.loadUrl(popupUrl)
+        dismiss()
+    }
+    return true
 }
 
 private fun allowThirdPartyCookies(viewModel: BrowserViewModel): Boolean =

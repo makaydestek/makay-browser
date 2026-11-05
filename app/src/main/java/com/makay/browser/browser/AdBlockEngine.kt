@@ -35,6 +35,8 @@ class AdBlockEngine(context: Context) {
     fun shouldBlock(url: String, level: TrackingProtection): Boolean {
         if (level == TrackingProtection.OFF) return false
         val host = runCatching { Uri.parse(url).host?.lowercase() }.getOrNull() ?: return false
+        // Google / Apple oturum açma uçları asla engellenmez
+        if (isAuthHost(host)) return false
         val hit = when (level) {
             TrackingProtection.OFF -> false
             TrackingProtection.BASIC -> matches(host, AD_CORE)
@@ -59,6 +61,23 @@ class AdBlockEngine(context: Context) {
     }
 
     companion object {
+        private fun isAuthHost(host: String): Boolean {
+            if (host == "accounts.google.com" || host.endsWith(".accounts.google.com")) return true
+            if (host == "account.google.com" || host == "myaccount.google.com") return true
+            if (host == "oauth2.googleapis.com" || host == "www.googleapis.com") return true
+            if (host == "appleid.apple.com" || host.endsWith(".appleid.apple.com")) return true
+            if (host == "login.microsoftonline.com" || host.endsWith(".login.microsoftonline.com")) return true
+            if (host == "login.live.com") return true
+            if (host == "gstatic.com" || host.endsWith(".gstatic.com")) return true
+            if (host == "google.com" || host.endsWith(".google.com")) {
+                // Yalnızca hesap / GSI yolları için host bazlı muafiyet: gsi alt alanları
+                if (host.startsWith("accounts.") || host.startsWith("gsi.") || host.startsWith("oauth.")) {
+                    return true
+                }
+            }
+            return false
+        }
+
         /** Temel seviyede kesilen reklam ağları. Analitik hostlar burada yok. */
         private val AD_CORE = setOf(
             "doubleclick.net", "googleadservices.com", "googlesyndication.com",
