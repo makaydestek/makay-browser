@@ -262,93 +262,56 @@ fun BrowserWebView(
                     isUserGesture: Boolean,
                     resultMsg: Message?
                 ): Boolean {
+                    // Spam pop-up: jest yoksa ve engel açıksa reddet.
+                    // Google hesabı: asla ayrı popup WebView'e verme — boş açılıp kapanıyor.
+                    // www.google.com.tr ile aynı: ana sekmede yükle, bitince siteye redirect.
+                    if (holder.blockPopups && !isUserGesture) return false
                     val parent = view ?: return false
                     val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
-                    val root = containerRef[0]
-                        ?: (parent.parent as? FrameLayout)
-                        ?: return false
-
-                    // Google GIS bazen isUserGesture=false ile window.open çağırır.
-                    // Engellemek yerine aç; auth değilse (ve popup engeli açıksa) kapat.
-                    val requireAuthUrl = holder.blockPopups && !isUserGesture
-                    // holder.blockPopups Compose update ile güncel tutulur (havuzdaki WebView için kritik)
 
                     holder.dismissOauthPopup()
-                    val host = holder.ensurePopupHost(root)
-                    var firstUrlSeen = false
-                    val popup = WebView(ctx).apply {
-                        layoutParams = FrameLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT
-                        )
-                        setBackgroundColor(Color.WHITE)
+                    val temp = WebView(ctx).apply {
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
-                        settings.databaseEnabled = true
-                        settings.setSupportMultipleWindows(false)
-                        settings.javaScriptCanOpenWindowsAutomatically = true
-                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                         CookieManager.getInstance().setAcceptCookie(true)
                         CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                         applyUa(desktopMode, defaultUa)
-                        webChromeClient = object : WebChromeClient() {
-                            override fun onCloseWindow(window: WebView?) {
-                                holder.dismissOauthPopup()
-                            }
-                        }
                         webViewClient = object : WebViewClient() {
-                            private fun onPopupUrl(u: String): Boolean {
-                                if (u.isBlank() || u.startsWith("about:", true)) return false
-                                if (!firstUrlSeen) {
-                                    firstUrlSeen = true
-                                    if (requireAuthUrl && !isAuthOrAccountUrl(u)) {
-                                        holder.dismissOauthPopup()
-                                        return true
+                            private var handled = false
+                            private fun adopt(u: String) {
+                                if (handled) return
+                                if (u.isBlank() || u.startsWith("about:", true)) return
+                                handled = true
+                                parent.post {
+                                    if (handleNonHttpUrl(ctx, parent, u)) {
+                                        destroyQuietly(this@apply)
+                                        return@post
                                     }
-                                }
-                                if (handleNonHttpUrl(ctx, this@apply, u)) return true
-                                if (finishOauthIfReturnedToSite(parent, u) {
-                                        holder.dismissOauthPopup()
+                                    if (isAuthOrAccountUrl(u)) {
+                                        // Aynı sekme = çalışan Google oturum yolu
+                                        parent.loadUrl(u)
+                                    } else {
+                                        viewModel.newTab(u)
                                     }
-                                ) {
-                                    return true
+                                    destroyQuietly(this@apply)
                                 }
-                                return false
                             }
 
                             override fun shouldOverrideUrlLoading(
                                 v: WebView?,
                                 request: WebResourceRequest?
                             ): Boolean {
-                                val u = request?.url?.toString().orEmpty()
-                                return onPopupUrl(u)
+                                adopt(request?.url?.toString().orEmpty())
+                                return true
                             }
 
                             override fun onPageStarted(v: WebView?, pageUrl: String?, favicon: Bitmap?) {
-                                onPopupUrl(pageUrl.orEmpty())
-                            }
-
-                            override fun onPageFinished(v: WebView?, pageUrl: String?) {
-                                val u = pageUrl.orEmpty()
-                                CookieManager.getInstance().flush()
-                                if (finishOauthIfReturnedToSite(parent, u) {
-                                        holder.dismissOauthPopup()
-                                    }
-                                ) {
-                                    return
-                                }
-                                if (isOauthTerminalPage(u)) {
-                                    v?.postDelayed({
-                                        if (holder.popupWebView === v) holder.dismissOauthPopup()
-                                    }, 500)
-                                }
+                                adopt(pageUrl.orEmpty())
                             }
                         }
                     }
-                    // Önce transport bağla, sonra görünüme ekle (opener ilişkisi için)
-                    transport.webView = popup
+                    transport.webView = temp
                     resultMsg.sendToTarget()
-                    holder.attachOauthPopup(host, popup, onClose = { holder.dismissOauthPopup() })
                     return true
                 }
 
@@ -356,7 +319,7 @@ fun BrowserWebView(
                     if (window != null && window === holder.popupWebView) {
                         holder.dismissOauthPopup()
                     } else {
-                        window?.destroy()
+                        destroyQuietly(window)
                     }
                 }
             }
@@ -430,17 +393,8 @@ fun BrowserWebView(
                 override fun onPageFinished(view: WebView?, pageUrl: String?) {
                     bridge.pageOrigin = pageUrl.orEmpty()
                     val finishedUrl = pageUrl.orEmpty()
-                    // SSO sonrası çerezlerin kalıcı yazılması (Google oturumu)
-                    if (isAuthOrAccountUrl(finishedUrl) || isOauthTerminalPage(finishedUrl)) {
+                    if (isAuthOrAccountUrl(finishedUrl)) {
                         CookieManager.getInstance().flush()
-                    }
-                    // Aynı sekmede OAuth terminal sayfasında kaldıysa geri dön
-                    if (isOauthTerminalPage(finishedUrl) && view?.canGoBack() == true) {
-                        view.postDelayed({
-                            if (view.url?.let { isOauthTerminalPage(it) } == true && view.canGoBack()) {
-                                view.goBack()
-                            }
-                        }, 700)
                     }
                     if (viewModel.ui.value.activeTabId != tab) return
                     viewModel.onPageFinished(
@@ -747,42 +701,13 @@ private class WebViewChromeBridge {
 
 private const val POPUP_HOST_TAG = "makay_oauth_popup_host"
 
-/** Google GIS «İşlem yapılıyor» sonrası boş/terminal sayfalar */
-private fun isOauthTerminalPage(url: String): Boolean {
-    if (url.isBlank()) return false
-    val lower = url.lowercase()
-    if (lower == "about:blank" || lower.startsWith("about:blank#")) return true
-    if ("/gsi/status" in lower) return true
-    if ("accounts.google.com" in lower && ("/gsi/" in lower || "oauth2/close" in lower)) {
-        return "status" in lower || "close" in lower || "done" in lower
+private fun destroyQuietly(webView: WebView?) {
+    if (webView == null) return
+    runCatching {
+        webView.stopLoading()
+        (webView.parent as? ViewGroup)?.removeView(webView)
+        webView.destroy()
     }
-    return false
-}
-
-/**
- * OAuth popup siteye geri döndüyse ana WebView'e alıp popup'ı kapat.
- * Böylece oturum çerezleri / callback ana sayfada tamamlanır.
- */
-private fun finishOauthIfReturnedToSite(
-    parent: WebView,
-    popupUrl: String,
-    dismiss: () -> Unit
-): Boolean {
-    if (popupUrl.isBlank() || popupUrl.startsWith("about:", true)) return false
-    if (isAuthOrAccountUrl(popupUrl)) return false
-    val parentUrl = parent.url.orEmpty()
-    if (parentUrl.isBlank()) return false
-    val parentHost = runCatching { Uri.parse(parentUrl).host?.lowercase() }.getOrNull() ?: return false
-    val popupHost = runCatching { Uri.parse(popupUrl).host?.lowercase() }.getOrNull() ?: return false
-    val sameSite = popupHost == parentHost ||
-        popupHost.endsWith(".$parentHost") ||
-        parentHost.endsWith(".$popupHost")
-    if (!sameSite) return false
-    parent.post {
-        parent.loadUrl(popupUrl)
-        dismiss()
-    }
-    return true
 }
 
 private fun allowThirdPartyCookies(viewModel: BrowserViewModel): Boolean =
