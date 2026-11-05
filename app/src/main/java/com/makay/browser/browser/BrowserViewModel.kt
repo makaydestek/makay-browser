@@ -520,8 +520,17 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         _ui.update { it.copy(passwordSave = PasswordSaveOffer(host, user, pass), passwordOffer = null) }
     }
 
-    fun acceptsPasswordBridge(): Boolean =
-        !_ui.value.secretMode && prefs.savePasswords.value && UrlUtils.isHttp(activeTab()?.url.orEmpty())
+    fun acceptsPasswordBridge(): Boolean {
+        if (_ui.value.secretMode || !prefs.savePasswords.value) return false
+        val url = activeTab()?.url.orEmpty()
+        if (!UrlUtils.isHttp(url)) return false
+        // Google/Apple hesap sayfalarında form köprüsü SSO akışını bozmasın
+        val host = runCatching { Uri.parse(url).host?.lowercase(Locale.US) }.getOrNull().orEmpty()
+        if (host == "accounts.google.com" || host.endsWith(".accounts.google.com") ||
+            host == "appleid.apple.com" || host.contains("login.microsoftonline.com")
+        ) return false
+        return true
+    }
 
     fun confirmPasswordSave() {
         val offer = _ui.value.passwordSave ?: return

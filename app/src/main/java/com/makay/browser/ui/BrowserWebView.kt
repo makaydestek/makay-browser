@@ -253,21 +253,55 @@ fun BrowserWebView(
                     resultMsg: Message?
                 ): Boolean {
                     if (blockPopups && !isUserGesture) return false
+                    val parent = view ?: return false
                     val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
-                    val temp = WebView(ctx)
-                    temp.webViewClient = object : WebViewClient() {
-                        override fun shouldOverrideUrlLoading(
-                            v: WebView?,
-                            request: WebResourceRequest?
-                        ): Boolean {
-                            val u = request?.url?.toString().orEmpty()
-                            if (u.isNotBlank()) viewModel.newTab(u)
-                            return true
+                    // Popup WebView tam ayarlı olmalı; aksi halde OAuth JS çalışmaz.
+                    // Google / Apple girişleri yeni sekmede opener kaybedip beyaz sayfada kalır → aynı sekmede aç.
+                    val temp = WebView(ctx).apply {
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.setSupportMultipleWindows(false)
+                        CookieManager.getInstance().setAcceptCookie(true)
+                        CookieManager.getInstance().setAcceptThirdPartyCookies(
+                            this, allowThirdPartyCookies(viewModel)
+                        )
+                        applyUa(desktopMode, defaultUa)
+                        webViewClient = object : WebViewClient() {
+                            private fun adopt(u: String) {
+                                if (u.isBlank() || u.startsWith("about:", true)) return
+                                if (isAuthOrAccountUrl(u)) {
+                                    parent.post { parent.loadUrl(u) }
+                                } else {
+                                    viewModel.newTab(u)
+                                }
+                            }
+
+                            override fun shouldOverrideUrlLoading(
+                                v: WebView?,
+                                request: WebResourceRequest?
+                            ): Boolean {
+                                val u = request?.url?.toString().orEmpty()
+                                if (handleNonHttpUrl(ctx, parent, u)) return true
+                                adopt(u)
+                                return true
+                            }
+
+                            override fun onPageStarted(v: WebView?, pageUrl: String?, favicon: Bitmap?) {
+                                val u = pageUrl.orEmpty()
+                                if (u.isNotBlank() && !u.startsWith("about:", true)) {
+                                    adopt(u)
+                                    v?.stopLoading()
+                                }
+                            }
                         }
                     }
                     transport.webView = temp
                     resultMsg.sendToTarget()
                     return true
+                }
+
+                override fun onCloseWindow(window: WebView?) {
+                    window?.destroy()
                 }
             }
 
@@ -277,6 +311,7 @@ fun BrowserWebView(
                     request: WebResourceRequest?
                 ): Boolean {
                     val u = request?.url?.toString().orEmpty()
+                    if (handleNonHttpUrl(ctx, view, u)) return true
                     if (u.startsWith("http", true) || u.startsWith("about:", true) ||
                         u.startsWith("data:", true) || u.startsWith("blob:", true)
                     ) {
@@ -336,6 +371,10 @@ fun BrowserWebView(
 
                 override fun onPageFinished(view: WebView?, pageUrl: String?) {
                     bridge.pageOrigin = pageUrl.orEmpty()
+                    // SSO sonrası çerezlerin kalıcı yazılması (Google oturumu)
+                    if (isAuthOrAccountUrl(pageUrl.orEmpty())) {
+                        CookieManager.getInstance().flush()
+                    }
                     if (viewModel.ui.value.activeTabId != tab) return
                     viewModel.onPageFinished(
                         url = pageUrl.orEmpty(),
@@ -519,14 +558,106 @@ private class WebViewChromeBridge {
 
 private fun allowThirdPartyCookies(viewModel: BrowserViewModel): Boolean =
     when (viewModel.prefs.trackingProtection.value) {
-        TrackingProtection.BALANCED, TrackingProtection.STRICT -> false
-        TrackingProtection.OFF, TrackingProtection.BASIC -> true
+        // Dengeli'de çerezler açık kalır; aksi halde Google/SSO boş beyaz sayfada kalır.
+        TrackingProtection.STRICT -> false
+        TrackingProtection.OFF, TrackingProtection.BASIC, TrackingProtection.BALANCED -> true
     }
 
+private const val DESKTOP_CHROME_UA =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+
+private const val MOBILE_CHROME_UA =
+    "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+
+/**
+ * Android WebView UA'sındaki "; wv)" işaretini kaldırır.
+ * Google hesap girişi gömülü WebView'leri tespit edip oturumu boş sayfada bırakır.
+ */
+private fun chromeLikeUa(defaultUa: String, desktop: Boolean): String {
+    if (desktop) return DESKTOP_CHROME_UA
+    val cleaned = defaultUa
+        .replace("; wv)", ")")
+        .replace("; wv ", "; ")
+        .replace(" Version/4.0", "")
+    return if ("Chrome/" in cleaned) cleaned else MOBILE_CHROME_UA
+}
+
 private fun WebView.applyUa(desktop: Boolean, defaultUa: String) {
-    settings.userAgentString = if (desktop) {
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-    } else {
-        defaultUa
+    settings.userAgentString = chromeLikeUa(defaultUa, desktop)
+}
+
+/** Google / Apple / Microsoft OAuth ve hesap pencereleri */
+private fun isAuthOrAccountUrl(url: String): Boolean {
+    val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+    val host = uri.host?.lowercase().orEmpty()
+    if (host.isEmpty()) return false
+    if (host == "accounts.google.com" || host.endsWith(".accounts.google.com")) return true
+    if (host == "account.google.com" || host == "myaccount.google.com") return true
+    if (host.endsWith(".google.com") && (
+            host.startsWith("accounts.") ||
+                host.startsWith("oauth.") ||
+                host.startsWith("gsi.") ||
+                "signin" in host
+            )
+    ) return true
+    if (host == "appleid.apple.com" || host.endsWith(".appleid.apple.com")) return true
+    if (host == "login.microsoftonline.com" || host.endsWith(".login.microsoftonline.com")) return true
+    if (host == "login.live.com" || host == "account.live.com") return true
+    if (host.endsWith("facebook.com") && (
+            "oauth" in url || "dialog" in url || "/login" in url || "facebook.com/v" in url
+            )
+    ) return true
+    val path = uri.path.orEmpty().lowercase()
+    return "oauth" in path || "/o/oauth2" in path || "/gsi/" in path
+}
+
+/**
+ * intent:// ve özel şemalar. Google bazen intent ile uygulamaya yönlendirir;
+ * yoksa browser_fallback_url ile WebView'de devam eder.
+ */
+private fun handleNonHttpUrl(ctx: android.content.Context, view: WebView?, url: String): Boolean {
+    if (url.isBlank()) return false
+    if (url.startsWith("http", true) || url.startsWith("about:", true) ||
+        url.startsWith("data:", true) || url.startsWith("blob:", true)
+    ) {
+        return false
     }
+    if (url.startsWith("intent:", true) || url.startsWith("android-app:", true)) {
+        return runCatching {
+            val intent = Intent.parseUri(url, Intent.URI_INTENT_SCHEME)
+            val pm = ctx.packageManager
+            if (intent.resolveActivity(pm) != null) {
+                ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                true
+            } else {
+                val fallback = intent.getStringExtra("browser_fallback_url")
+                    ?.takeIf { it.startsWith("http") }
+                    ?: intent.getStringExtra("S.browser_fallback_url")
+                        ?.takeIf { it.startsWith("http") }
+                if (!fallback.isNullOrBlank()) {
+                    view?.loadUrl(fallback)
+                    true
+                } else {
+                    val pkg = intent.`package`
+                    if (!pkg.isNullOrBlank()) {
+                        runCatching {
+                            ctx.startActivity(
+                                Intent(
+                                    Intent.ACTION_VIEW,
+                                    Uri.parse("market://details?id=$pkg")
+                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }
+                    }
+                    true
+                }
+            }
+        }.getOrDefault(true)
+    }
+    return runCatching {
+        ctx.startActivity(
+            Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        true
+    }.getOrDefault(true)
 }

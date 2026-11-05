@@ -18,8 +18,14 @@ enum class SearchEngine(val label: String, val queryUrl: String) {
 enum class TrackingProtection(val label: String, val summary: String) {
     OFF("Kapalı", "Engelleme yok. Üçüncü taraf çerezler açık."),
     BASIC("Temel", "Bilinen reklam ağları engellenir. Çerezler açık."),
-    BALANCED("Dengeli", "Reklam ve izleyiciler engellenir. Üçüncü taraf çerezler kapalı."),
-    STRICT("Sıkı", "Dengeli listeye ek olarak parmak izi ve oturum kaydı alan adları. Üçüncü taraf çerezler kapalı.")
+    BALANCED(
+        "Dengeli",
+        "Reklam ve izleyiciler engellenir. Google vb. oturum açma için üçüncü taraf çerezler açık."
+    ),
+    STRICT(
+        "Sıkı",
+        "Parmak izi / oturum kaydı alan adları da engellenir. Üçüncü taraf çerezler kapalı (bazı girişler bozulabilir)."
+    )
 }
 
 class BrowserPreferences private constructor(context: Context) {
