@@ -262,16 +262,20 @@ fun BrowserWebView(
                     isUserGesture: Boolean,
                     resultMsg: Message?
                 ): Boolean {
-                    // Reklam pop-up'ları: jest yoksa engelle. Google ile giriş kullanıcı jestiyle gelir.
-                    if (blockPopups && !isUserGesture) return false
                     val parent = view ?: return false
                     val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
-                    val root = containerRef[0] ?: (parent.parent as? FrameLayout) ?: return false
+                    val root = containerRef[0]
+                        ?: (parent.parent as? FrameLayout)
+                        ?: return false
 
-                    // Kritik: popup ayrı WebView'de KALMALI (window.opener).
-                    // Ana sekmeye/yeni sekmeye taşımak Google SSO'yu beyaz sayfada bırakır.
+                    // Google GIS bazen isUserGesture=false ile window.open çağırır.
+                    // Engellemek yerine aç; auth değilse (ve popup engeli açıksa) kapat.
+                    val requireAuthUrl = holder.blockPopups && !isUserGesture
+                    // holder.blockPopups Compose update ile güncel tutulur (havuzdaki WebView için kritik)
+
                     holder.dismissOauthPopup()
                     val host = holder.ensurePopupHost(root)
+                    var firstUrlSeen = false
                     val popup = WebView(ctx).apply {
                         layoutParams = FrameLayout.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -293,11 +297,15 @@ fun BrowserWebView(
                             }
                         }
                         webViewClient = object : WebViewClient() {
-                            override fun shouldOverrideUrlLoading(
-                                v: WebView?,
-                                request: WebResourceRequest?
-                            ): Boolean {
-                                val u = request?.url?.toString().orEmpty()
+                            private fun onPopupUrl(u: String): Boolean {
+                                if (u.isBlank() || u.startsWith("about:", true)) return false
+                                if (!firstUrlSeen) {
+                                    firstUrlSeen = true
+                                    if (requireAuthUrl && !isAuthOrAccountUrl(u)) {
+                                        holder.dismissOauthPopup()
+                                        return true
+                                    }
+                                }
                                 if (handleNonHttpUrl(ctx, this@apply, u)) return true
                                 if (finishOauthIfReturnedToSite(parent, u) {
                                         holder.dismissOauthPopup()
@@ -305,8 +313,19 @@ fun BrowserWebView(
                                 ) {
                                     return true
                                 }
-                                // Popup içinde yükle — opener ilişkisi bozulmasın
                                 return false
+                            }
+
+                            override fun shouldOverrideUrlLoading(
+                                v: WebView?,
+                                request: WebResourceRequest?
+                            ): Boolean {
+                                val u = request?.url?.toString().orEmpty()
+                                return onPopupUrl(u)
+                            }
+
+                            override fun onPageStarted(v: WebView?, pageUrl: String?, favicon: Bitmap?) {
+                                onPopupUrl(pageUrl.orEmpty())
                             }
 
                             override fun onPageFinished(v: WebView?, pageUrl: String?) {
@@ -319,7 +338,6 @@ fun BrowserWebView(
                                     return
                                 }
                                 if (isOauthTerminalPage(u)) {
-                                    // postMessage + window.close için kısa süre tanı
                                     v?.postDelayed({
                                         if (holder.popupWebView === v) holder.dismissOauthPopup()
                                     }, 500)
@@ -327,9 +345,10 @@ fun BrowserWebView(
                             }
                         }
                     }
-                    holder.attachOauthPopup(host, popup, onClose = { holder.dismissOauthPopup() })
+                    // Önce transport bağla, sonra görünüme ekle (opener ilişkisi için)
                     transport.webView = popup
                     resultMsg.sendToTarget()
+                    holder.attachOauthPopup(host, popup, onClose = { holder.dismissOauthPopup() })
                     return true
                 }
 
@@ -394,6 +413,8 @@ fun BrowserWebView(
                 override fun onPageStarted(view: WebView?, pageUrl: String?, favicon: Bitmap?) {
                     val u = pageUrl.orEmpty()
                     bridge.pageOrigin = u
+                    // FedCM / window.open yamaları tıklamadan önce hazır olsun
+                    view?.evaluateJavascript(PageBridgeScript.ssoAssist(), null)
                     if (viewModel.ui.value.activeTabId != tab) return
                     if (viewModel.prefs.safeBrowsing.value &&
                         SafeBrowsing.isDangerous(u) &&
@@ -507,6 +528,7 @@ fun BrowserWebView(
             wv.settings.setSupportMultipleWindows(true)
             wv.settings.loadsImagesAutomatically = !viewModel.prefs.dataSaver.value
             wv.settings.textZoom = textZoom.coerceIn(50, 200)
+            holder.blockPopups = blockPopups
             CookieManager.getInstance().setAcceptThirdPartyCookies(wv, allowThirdPartyCookies(viewModel))
             wv.applyUa(desktopMode, defaultUa)
             pool.showOnly(container, tabId)
@@ -607,6 +629,7 @@ private class WebViewChromeBridge {
     var geoOrigin: String? = null
     var popupHost: FrameLayout? = null
     var popupWebView: WebView? = null
+    @Volatile var blockPopups: Boolean = true
 
     fun ensurePopupHost(root: FrameLayout): FrameLayout {
         val existing = popupHost

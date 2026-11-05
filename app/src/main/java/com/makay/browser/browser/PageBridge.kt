@@ -56,7 +56,48 @@ class MakayJsBridge(private val viewModel: BrowserViewModel) {
 }
 
 object PageBridgeScript {
+    /**
+     * Google / SSO yardımcıları:
+     * - FedCM WebView'de çalışmaz; reddederek GIS'i popup/redirect moduna düşürür
+     * - window.open başarısızsa hesap URL'sini aynı sekmede açar (giriş ekranı görünsün)
+     */
+    fun ssoAssist(): String = """
+        (function(){
+          if (window.__makaySso) return;
+          window.__makaySso = true;
+          function isAuth(u){
+            u = String(u || '');
+            return /accounts\.google\.|account\.google\.|appleid\.apple\.|login\.microsoftonline\.|login\.live\.|oauth2\.googleapis\.|facebook\.com\/.*(oauth|login|dialog)|\/o\/oauth2|\/gsi\//i.test(u);
+          }
+          try {
+            if (navigator.credentials && navigator.credentials.get) {
+              var _get = navigator.credentials.get.bind(navigator.credentials);
+              navigator.credentials.get = function(opts){
+                if (opts && opts.identity) {
+                  return Promise.reject(new DOMException('FedCM not supported in this browser', 'NotSupportedError'));
+                }
+                return _get(opts);
+              };
+            }
+          } catch (e) {}
+          try {
+            var _open = window.open;
+            window.open = function(url, name, specs){
+              var u = url == null ? '' : String(url);
+              var w = null;
+              try { w = _open.call(window, url, name, specs); } catch (err) {}
+              if (w) return w;
+              if (isAuth(u)) {
+                try { window.location.assign(u); } catch (e2) {}
+              }
+              return w;
+            };
+          } catch (e3) {}
+        })();
+    """.trimIndent()
+
     fun watchers(captureLogin: Boolean): String = buildString {
+        append(ssoAssist())
         append(
             """
             (function(){
