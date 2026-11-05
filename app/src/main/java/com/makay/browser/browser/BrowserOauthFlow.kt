@@ -43,10 +43,17 @@ object BrowserOauthFlow {
         return "oauth" in path || "/o/oauth2" in path || "/gsi/" in path
     }
 
-    fun isCompletionPage(url: String): Boolean {
+    /**
+     * OAuth bitiş sayfası mı?
+     * NOT: [about:blank] popup ilk açılışında da gelir — onu bitiş sayma;
+     * yalnızca hesap URL'si görüldükten sonra ([authStarted]=true) about:blank bitiştir.
+     */
+    fun isCompletionPage(url: String, authStarted: Boolean = false): Boolean {
         if (url.isBlank()) return false
         val lower = url.lowercase()
-        if (lower == "about:blank" || lower.startsWith("about:blank")) return true
+        if (lower == "about:blank" || lower.startsWith("about:blank")) {
+            return authStarted
+        }
         if ("/gsi/status" in lower) return true
         if ("oauth2/close" in lower || "/signin/close" in lower) return true
         if ("postmessagerelay" in lower || "rpc/postmessage" in lower) return true
@@ -90,15 +97,18 @@ object BrowserOauthFlow {
     }
 
     /**
-     * Popup URL’si siteye dönüş mü?
-     * @return ana WebView’de açılacak adres; null = popup’ta devam
+     * Popup’ın **adres çubuğu** siteye mi döndü?
+     *
+     * ÖNEMLİ: Google giriş URL’sinde her zaman `continue=https://site...` vardır.
+     * Buna bakıp pencereyi kapatmak mail/şifre ekranı gelmeden kapanmaya yol açar.
+     * Yalnızca popup gerçekten siteye (veya callback’e) navigasyon yaptığında dön.
      */
     fun resolveReturnToSite(openerUrl: String, popupUrl: String): String? {
         if (popupUrl.isBlank() || popupUrl.startsWith("about:", true)) return null
         if (!popupUrl.startsWith("http")) return null
-        if (!isAuthOrAccountUrl(popupUrl)) {
-            if (isCallbackUrl(popupUrl) || hostsRelated(openerUrl, popupUrl)) return popupUrl
-        }
-        return extractContinueTarget(popupUrl)?.takeIf { !isAuthOrAccountUrl(it) }
+        // Hâlâ accounts.google.com ise continue= sorgusunu YOKSAY — giriş sürüyor
+        if (isAuthOrAccountUrl(popupUrl)) return null
+        if (isCallbackUrl(popupUrl) || hostsRelated(openerUrl, popupUrl)) return popupUrl
+        return null
     }
 }

@@ -325,12 +325,25 @@ fun BrowserWebView(
                             }
                         }
                         webViewClient = object : WebViewClient() {
+                            /** Google hesap URL'si en az bir kez yüklendi mi? (about:blank ilk açılış değil) */
+                            private var authStarted = false
+                            /** Giriş formu göründü mü? Boş sayfa probe'u ancak bundan sonra */
+                            private var sawLoginUi = false
+
                             private fun handleNav(u: String): Boolean {
                                 if (u.isBlank()) return false
+                                // Popup çoğu zaman about:blank ile başlar — ASLA hemen kapatma
+                                if (u.startsWith("about:", true) && !authStarted) return false
+                                if (BrowserOauthFlow.isAuthOrAccountUrl(u)) {
+                                    authStarted = true
+                                    // Google hesabındayken continue= ile siteye “dönme” — giriş sürüyor
+                                    return false
+                                }
                                 if (handleNonHttpUrl(ctx, parent, u)) {
-                                    finishSamsungStyle(null)
+                                    if (authStarted) finishSamsungStyle(null)
                                     return true
                                 }
+                                // Sadece popup gerçekten siteye gittiğinde (callback) kapat
                                 val back = BrowserOauthFlow.resolveReturnToSite(
                                     openerUrl = holder.oauthReturnUrl ?: parent.url.orEmpty(),
                                     popupUrl = u
@@ -339,7 +352,10 @@ fun BrowserWebView(
                                     finishSamsungStyle(back)
                                     return true
                                 }
-                                if (BrowserOauthFlow.isCompletionPage(u)) {
+                                // Bitiş: about:blank / gsi/status — ancak giriş UI görüldükten sonra
+                                if (authStarted && sawLoginUi &&
+                                    BrowserOauthFlow.isCompletionPage(u, authStarted = true)
+                                ) {
                                     finishSamsungStyle(null)
                                     return true
                                 }
@@ -360,22 +376,31 @@ fun BrowserWebView(
                                 val u = pageUrl.orEmpty()
                                 CookieManager.getInstance().flush()
                                 if (handleNav(u)) return
-                                if (BrowserOauthFlow.isCompletionPage(u)) {
+                                if (authStarted && sawLoginUi &&
+                                    BrowserOauthFlow.isCompletionPage(u, authStarted = true)
+                                ) {
                                     v?.postDelayed({
                                         if (holder.popupWebView === v) finishSamsungStyle(null)
                                     }, 700)
                                     return
                                 }
-                                if (BrowserOauthFlow.isAuthOrAccountUrl(u)) {
-                                    v?.evaluateJavascript(BLANK_PAGE_PROBE) { result ->
-                                        if (result?.contains("empty") != true) return@evaluateJavascript
-                                        v.postDelayed({
-                                            if (holder.popupWebView !== v) return@postDelayed
-                                            val cont = BrowserOauthFlow.extractContinueTarget(v.url ?: u)
-                                                ?.takeIf { !BrowserOauthFlow.isAuthOrAccountUrl(it) }
-                                            finishSamsungStyle(cont ?: holder.oauthReturnUrl)
-                                        }, 1000)
+                                if (!BrowserOauthFlow.isAuthOrAccountUrl(u)) return
+                                // Form alanları var mı? Varsa giriş UI geldi — boş probe'u etkinleştir
+                                v?.evaluateJavascript(LOGIN_UI_PROBE) { result ->
+                                    if (result?.contains("ui") == true) {
+                                        sawLoginUi = true
+                                        return@evaluateJavascript
                                     }
+                                    // Form hiç gelmeden boş kaldıysa: yalnızca UI görüldükten
+                                    // sonra tekrar boşalan (işlem sonrası) sayfada kapat
+                                    if (!sawLoginUi) return@evaluateJavascript
+                                    if (result?.contains("empty") != true) return@evaluateJavascript
+                                    v.postDelayed({
+                                        if (holder.popupWebView !== v) return@postDelayed
+                                        val cont = BrowserOauthFlow.extractContinueTarget(v.url ?: u)
+                                            ?.takeIf { !BrowserOauthFlow.isAuthOrAccountUrl(it) }
+                                        finishSamsungStyle(cont ?: holder.oauthReturnUrl)
+                                    }, 1000)
                                 }
                             }
                         }
@@ -795,20 +820,26 @@ private class WebViewChromeBridge {
 
 private const val POPUP_HOST_TAG = "makay_oauth_popup_host"
 
-/** Google «İşlem yapılıyor» sonrası boş gövde tespiti */
-private val BLANK_PAGE_PROBE = """
+/**
+ * Google popup: 'ui' = mail/şifre formu var, 'empty' = boş bitiş, 'ok' = içerik var.
+ * İlk yüklemede boşken kapatmamak için önce 'ui' beklenir.
+ */
+private val LOGIN_UI_PROBE = """
     (function(){
       try {
         var b = document.body;
         if (!b) return 'empty';
+        var n = (b.querySelectorAll('input[type=email],input[type=password],input[name=identifier],input[name=password],form').length) | 0;
+        if (n > 0) return 'ui';
         var t = (b.innerText || '').replace(/\s+/g, ' ').trim();
-        var n = (b.querySelectorAll('input,button,form').length) | 0;
-        if (n > 0) return 'ok';
         if (t.length < 24 && (b.innerHTML || '').length < 400) return 'empty';
         return 'ok';
       } catch (e) { return 'ok'; }
     })();
 """.trimIndent()
+
+/** Ana sekme kurtarma için eski boş sayfa probe */
+private val BLANK_PAGE_PROBE = LOGIN_UI_PROBE
 
 private fun destroyQuietly(webView: WebView?) {
     if (webView == null) return
