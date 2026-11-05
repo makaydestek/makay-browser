@@ -98,7 +98,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -407,37 +406,34 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                             onMove = viewModel::moveQuickAccess
                         )
                     } else {
-                        PullToRefreshBox(
-                            isRefreshing = tab.isLoading,
-                            onRefresh = viewModel::navReload,
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            BrowserWebView(
-                                modifier = Modifier.fillMaxSize(),
-                                viewModel = viewModel,
-                                tabId = tab.id,
-                                openTabIds = ui.tabs.map { it.id }.toSet(),
-                                url = tab.url,
-                                desktopMode = desktop || tab.desktopMode,
-                                javascriptEnabled = jsEnabled,
-                                blockPopups = blockPopups,
-                                reloadToken = ui.webReloadToken,
-                                pendingLoadUrl = ui.pendingLoadUrl,
-                                pendingJs = ui.pendingJs,
-                                pendingFind = ui.pendingFind,
-                                pendingFindNav = ui.pendingFindNav,
-                                pendingNav = ui.pendingNav,
-                                pendingScroll = ui.pendingScroll,
-                                textZoom = textZoom,
-                                onConsumeLoad = viewModel::consumePendingLoad,
-                                onConsumeJs = viewModel::consumePendingJs,
-                                onConsumeFind = viewModel::consumePendingFind,
-                                onConsumeFindNav = viewModel::consumePendingFindNav,
-                                onConsumeNav = viewModel::consumePendingNav,
-                                onConsumeScroll = viewModel::consumePendingScroll,
-                                onWebViewReady = { webRef = it }
-                            )
-                        }
+                        // PullToRefreshBox, AndroidView içindeki WebView dikey kaydırmasını
+                        // (Google onay ekranı dahil) yutuyor. Samsung gibi parmakla kaydırma
+                        // için WebView’i sarmalamıyoruz; yenileme araç çubuğundan yapılır.
+                        BrowserWebView(
+                            modifier = Modifier.fillMaxSize(),
+                            viewModel = viewModel,
+                            tabId = tab.id,
+                            openTabIds = ui.tabs.map { it.id }.toSet(),
+                            url = tab.url,
+                            desktopMode = desktop || tab.desktopMode,
+                            javascriptEnabled = jsEnabled,
+                            blockPopups = blockPopups,
+                            reloadToken = ui.webReloadToken,
+                            pendingLoadUrl = ui.pendingLoadUrl,
+                            pendingJs = ui.pendingJs,
+                            pendingFind = ui.pendingFind,
+                            pendingFindNav = ui.pendingFindNav,
+                            pendingNav = ui.pendingNav,
+                            pendingScroll = ui.pendingScroll,
+                            textZoom = textZoom,
+                            onConsumeLoad = viewModel::consumePendingLoad,
+                            onConsumeJs = viewModel::consumePendingJs,
+                            onConsumeFind = viewModel::consumePendingFind,
+                            onConsumeFindNav = viewModel::consumePendingFindNav,
+                            onConsumeNav = viewModel::consumePendingNav,
+                            onConsumeScroll = viewModel::consumePendingScroll,
+                            onWebViewReady = { webRef = it }
+                        )
                     }
                 }
 

@@ -142,6 +142,7 @@ fun BrowserWebView(
         holder.permLauncher = permLauncher
         onDispose {
             holder.dismissOauthPopup()
+            viewModel.setOauthOverlayVisible(false)
             runCatching { fileLauncher.unregister() }
             runCatching { permLauncher.unregister() }
             pool.destroyAll()
@@ -278,28 +279,40 @@ fun BrowserWebView(
                     holder.dismissOauthPopup()
                     val host = holder.ensurePopupHost(root)
 
-                    fun finishSamsungStyle(target: String?) {
+                    /**
+                     * @param callbackUrl Popup siteye (code/token ile) döndüyse bu URL ana sekmede açılır.
+                     * @param fromUserCancel Kullanıcı X ile kapattıysa true.
+                     *
+                     * Kritik: postMessage akışında parent.reload() YAPILMAZ — oturum JS’te kurulur;
+                     * erken kapatma/yenileme “başarılı görünüp giriş olmaması”na yol açıyordu.
+                     */
+                    fun finishOauth(callbackUrl: String?, fromUserCancel: Boolean = false) {
                         parent.post {
                             CookieManager.getInstance().flush()
-                            when {
-                                !target.isNullOrBlank() -> parent.loadUrl(target)
-                                else -> {
-                                    // Ortak çerez kavanozu: site oturumu çoğu zaman yazılmıştır → yenile
-                                    val ret = holder.oauthReturnUrl
-                                    if (!ret.isNullOrBlank() &&
-                                        BrowserOauthFlow.isAuthOrAccountUrl(parent.url.orEmpty())
-                                    ) {
-                                        parent.loadUrl(ret)
-                                    } else {
-                                        parent.reload()
-                                    }
-                                }
+                            if (!callbackUrl.isNullOrBlank()) {
+                                parent.loadUrl(callbackUrl)
+                            } else if (!fromUserCancel) {
+                                // Google opener.postMessage + close yaptı; yenileme OTURUMU SİLER
+                                parent.evaluateJavascript(
+                                    """
+                                    try {
+                                      window.dispatchEvent(new Event('focus'));
+                                      window.postMessage({ type: 'makay-oauth-done' }, '*');
+                                    } catch (e) {}
+                                    """.trimIndent(),
+                                    null
+                                )
                             }
-                            parent.evaluateJavascript(
-                                "try{window.dispatchEvent(new Event('focus'));}catch(e){}",
-                                null
-                            )
                             holder.dismissOauthPopup()
+                            viewModel.setOauthOverlayVisible(false)
+                            // Ana WebView tekrar dokunma alsın
+                            parent.isFocusable = true
+                            parent.isFocusableInTouchMode = true
+                            parent.requestFocus()
+                            containerRef[0]?.let { root ->
+                                parent.bringToFront()
+                                holder.keepPopupHostOnTop(root)
+                            }
                         }
                     }
 
@@ -316,47 +329,49 @@ fun BrowserWebView(
                         settings.javaScriptCanOpenWindowsAutomatically = true
                         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                         settings.userAgentString = chromeLikeUa(defaultUa, desktopMode)
+                        settings.useWideViewPort = true
+                        settings.loadWithOverviewMode = true
+                        settings.builtInZoomControls = true
+                        settings.displayZoomControls = false
+                        isFocusable = true
+                        isFocusableInTouchMode = true
+                        overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+                        scrollBarStyle = View.SCROLLBARS_INSIDE_OVERLAY
+                        isVerticalScrollBarEnabled = true
+                        isHorizontalScrollBarEnabled = false
                         CookieManager.getInstance().setAcceptCookie(true)
                         CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                         webChromeClient = object : WebChromeClient() {
                             override fun onCloseWindow(window: WebView?) {
-                                // Samsung: hesap penceresi kapanır → site yenilenir / devam eder
-                                finishSamsungStyle(null)
+                                // postMessage zaten gönderilmiş olmalı — sadece kapat, yenileme
+                                finishOauth(callbackUrl = null, fromUserCancel = false)
                             }
                         }
                         webViewClient = object : WebViewClient() {
-                            /** Google hesap URL'si en az bir kez yüklendi mi? (about:blank ilk açılış değil) */
                             private var authStarted = false
-                            /** Giriş formu göründü mü? Boş sayfa probe'u ancak bundan sonra */
                             private var sawLoginUi = false
 
                             private fun handleNav(u: String): Boolean {
                                 if (u.isBlank()) return false
-                                // Popup çoğu zaman about:blank ile başlar — ASLA hemen kapatma
                                 if (u.startsWith("about:", true) && !authStarted) return false
                                 if (BrowserOauthFlow.isAuthOrAccountUrl(u)) {
                                     authStarted = true
-                                    // Google hesabındayken continue= ile siteye “dönme” — giriş sürüyor
                                     return false
                                 }
-                                if (handleNonHttpUrl(ctx, parent, u)) {
-                                    if (authStarted) finishSamsungStyle(null)
-                                    return true
+                                // Bitiş sayfası (gsi/status, about:blank): JS'in postMessage
+                                // çalışması için WebView'i yaşat — kapatma onCloseWindow'da
+                                if (authStarted &&
+                                    BrowserOauthFlow.isCompletionPage(u, authStarted = true)
+                                ) {
+                                    return false
                                 }
-                                // Sadece popup gerçekten siteye gittiğinde (callback) kapat
+                                if (handleNonHttpUrl(ctx, this@apply, u)) return true
                                 val back = BrowserOauthFlow.resolveReturnToSite(
                                     openerUrl = holder.oauthReturnUrl ?: parent.url.orEmpty(),
                                     popupUrl = u
                                 )
                                 if (back != null) {
-                                    finishSamsungStyle(back)
-                                    return true
-                                }
-                                // Bitiş: about:blank / gsi/status — ancak giriş UI görüldükten sonra
-                                if (authStarted && sawLoginUi &&
-                                    BrowserOauthFlow.isCompletionPage(u, authStarted = true)
-                                ) {
-                                    finishSamsungStyle(null)
+                                    finishOauth(callbackUrl = back)
                                     return true
                                 }
                                 return false
@@ -376,39 +391,31 @@ fun BrowserWebView(
                                 val u = pageUrl.orEmpty()
                                 CookieManager.getInstance().flush()
                                 if (handleNav(u)) return
+                                // Tamamlanma sayfasında Google'a postMessage + close için süre ver
                                 if (authStarted && sawLoginUi &&
                                     BrowserOauthFlow.isCompletionPage(u, authStarted = true)
                                 ) {
                                     v?.postDelayed({
-                                        if (holder.popupWebView === v) finishSamsungStyle(null)
-                                    }, 700)
+                                        // Hâlâ açıksa (close gelmediyse) nazikçe kapat — yenilemeden
+                                        if (holder.popupWebView === v) {
+                                            finishOauth(callbackUrl = null)
+                                        }
+                                    }, 1500)
                                     return
                                 }
                                 if (!BrowserOauthFlow.isAuthOrAccountUrl(u)) return
-                                // Form alanları var mı? Varsa giriş UI geldi — boş probe'u etkinleştir
                                 v?.evaluateJavascript(LOGIN_UI_PROBE) { result ->
-                                    if (result?.contains("ui") == true) {
-                                        sawLoginUi = true
-                                        return@evaluateJavascript
-                                    }
-                                    // Form hiç gelmeden boş kaldıysa: yalnızca UI görüldükten
-                                    // sonra tekrar boşalan (işlem sonrası) sayfada kapat
-                                    if (!sawLoginUi) return@evaluateJavascript
-                                    if (result?.contains("empty") != true) return@evaluateJavascript
-                                    v.postDelayed({
-                                        if (holder.popupWebView !== v) return@postDelayed
-                                        val cont = BrowserOauthFlow.extractContinueTarget(v.url ?: u)
-                                            ?.takeIf { !BrowserOauthFlow.isAuthOrAccountUrl(it) }
-                                        finishSamsungStyle(cont ?: holder.oauthReturnUrl)
-                                    }, 1000)
+                                    if (result?.contains("ui") == true) sawLoginUi = true
                                 }
                             }
                         }
                     }
 
                     holder.attachOauthPopup(host, popup, onClose = {
-                        finishSamsungStyle(holder.oauthReturnUrl)
+                        finishOauth(callbackUrl = null, fromUserCancel = true)
                     })
+                    viewModel.setOauthOverlayVisible(true)
+                    popup.requestFocus()
                     transport.webView = popup
                     resultMsg.sendToTarget()
                     return true
@@ -616,6 +623,7 @@ fun BrowserWebView(
 
     LaunchedEffect(tabId) {
         holder.dismissOauthPopup()
+        viewModel.setOauthOverlayVisible(false)
         val container = containerRef[0] ?: return@LaunchedEffect
         val wv = ensureWebView(tabId, url)
         pool.showOnly(container, tabId)
@@ -757,6 +765,8 @@ private class WebViewChromeBridge {
 
     fun attachOauthPopup(host: FrameLayout, popup: WebView, onClose: () -> Unit) {
         host.removeAllViews()
+        host.isClickable = true
+        host.isFocusable = true
         val bar = LinearLayout(host.context).apply {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(Color.parseColor("#F5F5F5"))
@@ -782,16 +792,27 @@ private class WebViewChromeBridge {
             addView(title)
             addView(close)
         }
-        val content = FrameLayout(host.context).apply {
+        // LinearLayout: üst çubuk + kaydırılabilir WebView (FrameLayout topMargin
+        // bazı cihazlarda dokunma/scroll’u bozuyordu)
+        val column = LinearLayout(host.context).apply {
+            orientation = LinearLayout.VERTICAL
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
-            ).also { it.topMargin = dp(host, 48) }
-            addView(popup)
+            )
+            addView(bar)
+            addView(
+                popup,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    0,
+                    1f
+                )
+            )
         }
-        host.addView(bar)
-        host.addView(content)
+        host.addView(column)
         host.visibility = View.VISIBLE
+        host.elevation = 32f
         host.bringToFront()
         popupWebView = popup
     }
@@ -807,7 +828,13 @@ private class WebViewChromeBridge {
         popupHost?.let { host ->
             host.removeAllViews()
             host.visibility = View.GONE
+            host.isClickable = false
+            host.isFocusable = false
+            host.elevation = 0f
+            // Dokunmayı yutmasın diye hiyerarşiden tamamen çıkar
+            (host.parent as? ViewGroup)?.removeView(host)
         }
+        popupHost = null
     }
 
     private fun dp(host: View, value: Int): Int =

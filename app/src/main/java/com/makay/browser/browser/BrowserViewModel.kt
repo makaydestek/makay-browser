@@ -99,7 +99,9 @@ data class BrowserUiState(
     val passwordSave: PasswordSaveOffer? = null,
     val siteCertificate: SiteCertificateInfo? = null,
     val scrollY: Int = 0,
-    val pendingScroll: String? = null
+    val pendingScroll: String? = null,
+    /** Google SSO üst penceresi açık — kaydırma/gesture çakışmasını önlemek için */
+    val oauthOverlayVisible: Boolean = false
 )
 
 class BrowserViewModel(app: Application) : AndroidViewModel(app) {
@@ -485,6 +487,11 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun scrollToTop() = _ui.update { it.copy(pendingScroll = "top") }
     fun scrollToBottom() = _ui.update { it.copy(pendingScroll = "bottom") }
     fun consumePendingScroll() = _ui.update { it.copy(pendingScroll = null) }
+
+    fun setOauthOverlayVisible(visible: Boolean) {
+        if (_ui.value.oauthOverlayVisible == visible) return
+        _ui.update { it.copy(oauthOverlayVisible = visible) }
+    }
 
     fun dismissPasswordOffer() = _ui.update { it.copy(passwordOffer = null) }
     fun dismissPasswordSave() = _ui.update { it.copy(passwordSave = null) }
