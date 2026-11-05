@@ -946,8 +946,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Netscape HTML yer imi dosyasını içe aktarır.
-     * @param preserveFolders true: HTML klasör yapısı korunur; false: hepsi [targetFolder]'a yazılır
+     * Yer imi dosyasını içe aktarır (HTML / TXT / CSV / JSON — Samsung .txt dahil).
+     * @param preserveFolders true: klasör yapısı korunur (HTML/JSON); false: hepsi [targetFolder]
      */
     fun importBookmarksFromUri(
         uri: Uri,
@@ -958,11 +958,25 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             _bookmarkTransferBusy.value = true
             runCatching {
                 val app = getApplication<Application>()
-                val html = app.contentResolver.openInputStream(uri)?.use { stream ->
+                val name = runCatching {
+                    app.contentResolver.query(uri, null, null, null, null)?.use { c ->
+                        val idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                        if (c.moveToFirst() && idx >= 0) c.getString(idx) else null
+                    }
+                }.getOrNull().orEmpty()
+                val text = app.contentResolver.openInputStream(uri)?.use { stream ->
                     stream.bufferedReader(Charsets.UTF_8).readText()
                 } ?: error("Dosya okunamadı")
                 val flat = targetFolder.trim().ifBlank { "Genel" }
-                val items = BookmarkHtmlIO.parse(html, preserveFolders, flat)
+                val items = BookmarkImportParser.parse(
+                    text,
+                    preserveFolders,
+                    flat,
+                    fileNameHint = name
+                )
+                if (items.isEmpty()) {
+                    error("Dosyada yer imi bulunamadı (HTML, TXT, CSV veya JSON deneyin)")
+                }
                 persistImported(items, flat)
             }.onFailure {
                 snack("İçe aktarma başarısız: ${it.message ?: "bilinmeyen hata"}")
@@ -998,7 +1012,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 snack("${result.items.size} yer imi aktarıldı · ${result.source}")
             } else {
                 _bookmarkTransferNeedFile.value = browserLabel
-                snack("$browserLabel doğrudan okunamadı — HTML dosyasını seçin")
+                snack("$browserLabel doğrudan okunamadı — dışa aktarım dosyasını seçin (.html / .txt)")
             }
             _bookmarkTransferBusy.value = false
         }
@@ -1020,15 +1034,24 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             }
             val app = getApplication<Application>()
             val html = BookmarkExporter.buildHtml(current, preserveFolders)
-            val downloadOk = BookmarkExporter.saveToDownloads(app, html) != null
+            val plain = BookmarkExporter.buildPlainText(current)
+            val htmlDl = BookmarkExporter.saveToDownloads(
+                app, html, "makay-bookmarks.html", "text/html"
+            ) != null
+            val txtDl = BookmarkExporter.saveToDownloads(
+                app, plain, "makay-bookmarks.txt", "text/plain"
+            ) != null
             val shareUri = runCatching { BookmarkExporter.writeShareUri(app, html) }.getOrNull()
-            if (downloadOk) {
-                snack("İndirilenler’e kaydedildi (makay-bookmarks.html)")
-            } else if (shareUri == null) {
-                snack("Dışa aktarma başarısız")
+            when {
+                htmlDl || txtDl -> snack(
+                    "İndirilenler’e kaydedildi" +
+                        (if (htmlDl) " · makay-bookmarks.html" else "") +
+                        (if (txtDl) " · makay-bookmarks.txt" else "")
+                )
+                shareUri == null -> snack("Dışa aktarma başarısız")
             }
             _bookmarkTransferBusy.value = false
-            withContext(Dispatchers.Main) { onReady(shareUri, downloadOk) }
+            withContext(Dispatchers.Main) { onReady(shareUri, htmlDl || txtDl) }
         }
     }
 

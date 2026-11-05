@@ -92,7 +92,16 @@ fun BookmarkTransferSheet(vm: BrowserViewModel) {
         if (label.isBlank()) return@LaunchedEffect
         lastBrowserLabel = label
         vm.clearBookmarkTransferNeedFile()
-        importLauncher.launch(arrayOf("text/html", "text/*", "application/octet-stream"))
+        importLauncher.launch(
+            arrayOf(
+                "text/html",
+                "text/plain",
+                "text/*",
+                "application/json",
+                "application/octet-stream",
+                "*/*"
+            )
+        )
     }
 
     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -108,7 +117,8 @@ fun BookmarkTransferSheet(vm: BrowserViewModel) {
         }
 
         Text(
-            "Chrome / Firefox tarzı: kurulu tarayıcıya tek dokunuşla aktarın.",
+            "Mobil tarayıcılar arasında masaüstü gibi doğrudan senkron yok. " +
+                "Samsung/Chrome/Firefox’tan dışa aktardığınız .html veya .txt dosyasını buradan içe aktarın.",
             fontSize = 13.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(bottom = 12.dp)
@@ -134,7 +144,8 @@ fun BookmarkTransferSheet(vm: BrowserViewModel) {
             Text("Dışa aktar — diğer tarayıcıya gönder")
         }
         Text(
-            "HTML İndirilenler’e kaydedilir ve paylaşım menüsü açılır. Hedef tarayıcıda «İçe aktar» ile açın.",
+            "İndirilenler’e hem .html hem .txt yazılır; paylaşım menüsü açılır. " +
+                "Hedef tarayıcı HTML kabul etmezse .txt ile Makay’a geri aktarabilirsiniz.",
             fontSize = 11.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 4.dp, bottom = 16.dp)
@@ -143,7 +154,7 @@ fun BookmarkTransferSheet(vm: BrowserViewModel) {
         // —— İçe aktar ——
         Text("Kurulu tarayıcıdan içe aktar", fontWeight = FontWeight.SemiBold)
         Text(
-            "İçe aktar’a basın. Mümkünse doğrudan okunur; değilse HTML seçmeniz istenir.",
+            "Önce doğrudan okumayı dener. Olmazsa Samsung’un .txt / .html dışa aktarımını seçin.",
             fontSize = 12.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
@@ -197,15 +208,30 @@ fun BookmarkTransferSheet(vm: BrowserViewModel) {
         OutlinedButton(
             onClick = {
                 vm.clearBookmarkTransferNeedFile()
-                importLauncher.launch(arrayOf("text/html", "text/*", "application/octet-stream"))
+                importLauncher.launch(
+                    arrayOf(
+                        "text/html",
+                        "text/plain",
+                        "text/*",
+                        "application/json",
+                        "application/octet-stream",
+                        "*/*"
+                    )
+                )
             },
             enabled = !busy,
             modifier = Modifier.fillMaxWidth()
         ) {
             Icon(Icons.Default.FileOpen, null, Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
-            Text("HTML dosyasından içe aktar")
+            Text("Dosyadan içe aktar (.html / .txt / .json)")
         }
+        Text(
+            "Samsung Internet: Yer imleri → Menü → Dışa aktar → oluşan .txt veya .html dosyasını seçin.",
+            fontSize = 11.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 6.dp)
+        )
 
         TextButton(onClick = { showAdvanced = !showAdvanced }) {
             Text(if (showAdvanced) "Seçenekleri gizle" else "Klasör seçenekleri")

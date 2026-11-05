@@ -82,9 +82,12 @@ object BookmarkDirectImporter {
         )
     )
 
-    private val htmlNameHints = listOf(
-        "bookmark", "bookmarks", "yerimi", "yer_imi", "favori", "favorites", "netscape"
+    private val exportNameHints = listOf(
+        "bookmark", "bookmarks", "yerimi", "yer_imi", "yer-imi", "favori", "favorites",
+        "netscape", "samsung", "sbrowser", "chrome", "firefox", "edge"
     )
+
+    private val exportExtensions = listOf(".html", ".htm", ".txt", ".json", ".csv")
 
     fun importFromBrowser(
         context: Context,
@@ -114,12 +117,17 @@ object BookmarkDirectImporter {
             }
         }
 
-        // 2) İndirilenler’de bu tarayıcıya ait / genel HTML yedek
-        val html = findRecentBookmarkHtml(context, packageName, spec?.sourceLabel)
-        if (html != null) {
-            val items = BookmarkHtmlIO.parse(html.first, preserveFolders, folderFallback)
+        // 2) İndirilenler’de HTML / TXT / JSON yedek
+        val file = findRecentBookmarkExport(context, packageName, spec?.sourceLabel)
+        if (file != null) {
+            val items = BookmarkImportParser.parse(
+                file.first,
+                preserveFolders,
+                folderFallback,
+                fileNameHint = file.second
+            )
             if (items.isNotEmpty()) {
-                return DirectImportResult(items, html.second)
+                return DirectImportResult(items, file.second)
             }
         }
 
@@ -145,10 +153,15 @@ object BookmarkDirectImporter {
                 }
             }
         }
-        val html = findRecentBookmarkHtml(context, null, null)
-        if (html != null) {
-            val items = BookmarkHtmlIO.parse(html.first, preserveFolders, flatFolder)
-            if (items.isNotEmpty()) return DirectImportResult(items, html.second)
+        val file = findRecentBookmarkExport(context, null, null)
+        if (file != null) {
+            val items = BookmarkImportParser.parse(
+                file.first,
+                preserveFolders,
+                flatFolder,
+                fileNameHint = file.second
+            )
+            if (items.isNotEmpty()) return DirectImportResult(items, file.second)
         }
         return null
     }
@@ -269,7 +282,17 @@ object BookmarkDirectImporter {
             if (isNull(index)) null else getString(index)
         }.getOrNull()
 
-    private fun findRecentBookmarkHtml(
+    private fun isExportFileName(name: String): Boolean {
+        val lower = name.lowercase()
+        if (exportExtensions.none { lower.endsWith(it) }) return false
+        // Genel isimler: bookmarks.txt, Samsung Internet Bookmarks.html, ...
+        if (exportNameHints.any { lower.contains(it) }) return true
+        // Uzantı .html/.htm ise ipucu olmasa da aday (bazı OEM’ler rastgele ad verir)
+        return lower.endsWith(".html") || lower.endsWith(".htm") ||
+            lower.endsWith(".txt") || lower.endsWith(".json")
+    }
+
+    private fun findRecentBookmarkExport(
         context: Context,
         packageName: String?,
         sourceLabel: String?
@@ -300,11 +323,10 @@ object BookmarkDirectImporter {
                 val dateIdx = c.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED)
                 val dataIdx = c.getColumnIndex(MediaStore.MediaColumns.DATA)
                 var n = 0
-                while (c.moveToNext() && n < 80) {
+                while (c.moveToNext() && n < 120) {
                     n++
                     val name = c.getStringSafe(nameIdx) ?: continue
-                    if (!name.endsWith(".html", true) && !name.endsWith(".htm", true)) continue
-                    if (htmlNameHints.none { name.contains(it, true) }) continue
+                    if (!isExportFileName(name)) continue
                     val path = if (dataIdx >= 0) c.getStringSafe(dataIdx) else null
                     val modified = if (dateIdx >= 0) c.getLong(dateIdx) else 0L
                     if (!path.isNullOrBlank()) {
@@ -319,18 +341,14 @@ object BookmarkDirectImporter {
         runCatching {
             val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
             dir?.listFiles()
-                ?.filter {
-                    it.isFile &&
-                        (it.name.endsWith(".html", true) || it.name.endsWith(".htm", true)) &&
-                        htmlNameHints.any { h -> it.name.contains(h, true) }
-                }
+                ?.filter { it.isFile && isExportFileName(it.name) }
                 ?.forEach { candidates += it to it.lastModified() / 1000 }
         }
 
-        // Uygulama önbelleğinde daha önce dışa aktarılanlar
+        // Uygulama önbelleği
         runCatching {
             File(context.cacheDir, "bookmarks").listFiles()
-                ?.filter { it.name.endsWith(".html", true) }
+                ?.filter { it.isFile && isExportFileName(it.name) }
                 ?.forEach { candidates += it to it.lastModified() / 1000 }
         }
 
@@ -342,24 +360,25 @@ object BookmarkDirectImporter {
         val preferred = ranked.filter { f ->
             val n = f.name.lowercase()
             when {
-                sourceLabel != null && n.contains(sourceLabel.lowercase().substringBefore(' ')) -> true
+                sourceLabel != null &&
+                    n.contains(sourceLabel.lowercase().substringBefore(' ')) -> true
                 packageName?.contains("chrome", true) == true && n.contains("chrome") -> true
                 packageName?.contains("firefox", true) == true && n.contains("firefox") -> true
                 packageName?.contains("sbrowser", true) == true &&
-                    (n.contains("samsung") || n.contains("sbrowser")) -> true
+                    (n.contains("samsung") || n.contains("sbrowser") || n.contains("internet")) -> true
                 else -> false
             }
         }.ifEmpty { ranked }
 
-        for (file in preferred.take(5)) {
+        for (file in preferred.take(8)) {
             val text = runCatching { file.readText(Charsets.UTF_8) }.getOrNull() ?: continue
-            if (!text.contains("NETSCAPE-Bookmark-file", ignoreCase = true) &&
-                !text.contains("<A HREF", ignoreCase = true) &&
-                !text.contains("<a href", ignoreCase = true)
-            ) {
-                continue
-            }
-            return text to file.name
+            val parsed = BookmarkImportParser.parse(
+                text,
+                preserveFolders = true,
+                flatFolder = "Genel",
+                fileNameHint = file.name
+            )
+            if (parsed.isNotEmpty()) return text to file.name
         }
         return null
     }

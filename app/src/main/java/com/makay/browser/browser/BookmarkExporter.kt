@@ -19,10 +19,18 @@ object BookmarkExporter {
         return BookmarkHtmlIO.exportGrouped(grouped, preserveFolders)
     }
 
+    /** Samsung / düz metin uyumlu: her satır «başlık | url». */
+    fun buildPlainText(bookmarks: List<BookmarkEntity>): String = buildString {
+        bookmarks.forEach { b ->
+            val title = b.title.trim().ifBlank { UrlUtils.displayHost(b.url) }
+            append(title).append(" | ").append(b.url.trim()).appendLine()
+        }
+    }
+
     /** Paylaşım için cache’e yazar; tek tıkla diğer tarayıcıya gönderilir. */
-    fun writeShareUri(context: Context, html: String): Uri {
+    fun writeShareUri(context: Context, html: String, fileName: String = "makay-bookmarks.html"): Uri {
         val dir = File(context.cacheDir, "bookmarks").apply { mkdirs() }
-        val file = File(dir, "makay-bookmarks.html")
+        val file = File(dir, fileName)
         file.writeText(html, Charsets.UTF_8)
         return FileProvider.getUriForFile(
             context,
@@ -31,12 +39,12 @@ object BookmarkExporter {
         )
     }
 
-    fun shareIntent(context: Context, uri: Uri): Intent {
+    fun shareIntent(context: Context, uri: Uri, mime: String = "text/html"): Intent {
         return Intent(Intent.ACTION_SEND).apply {
-            type = "text/html"
+            type = mime
             putExtra(Intent.EXTRA_STREAM, uri)
             putExtra(Intent.EXTRA_SUBJECT, "Makay Browser yer imleri")
-            putExtra(Intent.EXTRA_TEXT, "Makay Browser yer imi yedeği (HTML)")
+            putExtra(Intent.EXTRA_TEXT, "Makay Browser yer imi yedeği")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             clipData = android.content.ClipData.newUri(
                 context.contentResolver,
@@ -46,20 +54,25 @@ object BookmarkExporter {
         }
     }
 
-    /** İndirilenler’e kaydet — diğer tarayıcılar tek tıkla içe aktarabilsin. */
-    fun saveToDownloads(context: Context, html: String, fileName: String = "makay-bookmarks.html"): Uri? {
+    /** İndirilenler’e kaydet — diğer tarayıcılar / Makay içe aktarabilsin. */
+    fun saveToDownloads(
+        context: Context,
+        content: String,
+        fileName: String = "makay-bookmarks.html",
+        mimeType: String = "text/html"
+    ): Uri? {
         return runCatching {
             if (Build.VERSION.SDK_INT >= 29) {
                 val values = ContentValues().apply {
                     put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
-                    put(MediaStore.MediaColumns.MIME_TYPE, "text/html")
+                    put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
                     put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
                     put(MediaStore.MediaColumns.IS_PENDING, 1)
                 }
                 val resolver = context.contentResolver
                 val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
                     ?: return null
-                resolver.openOutputStream(uri)?.use { it.write(html.toByteArray(Charsets.UTF_8)) }
+                resolver.openOutputStream(uri)?.use { it.write(content.toByteArray(Charsets.UTF_8)) }
                 values.clear()
                 values.put(MediaStore.MediaColumns.IS_PENDING, 0)
                 resolver.update(uri, values, null, null)
@@ -69,7 +82,7 @@ object BookmarkExporter {
                 val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
                 dir.mkdirs()
                 val file = File(dir, fileName)
-                file.writeText(html, Charsets.UTF_8)
+                file.writeText(content, Charsets.UTF_8)
                 Uri.fromFile(file)
             }
         }.getOrNull()
