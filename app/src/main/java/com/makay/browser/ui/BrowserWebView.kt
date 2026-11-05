@@ -592,6 +592,20 @@ fun BrowserWebView(
         return web
     }
 
+    // Ayarlar yalnızca değişince uygulansın — her Compose geçişinde UA/cookie/showOnly jank yapar
+    val applied = remember {
+        object {
+            var tabId: String? = null
+            var js: Boolean? = null
+            var dataSaver: Boolean? = null
+            var zoom: Int? = null
+            var desktop: Boolean? = null
+            var blockPopups: Boolean? = null
+            var thirdParty: Boolean? = null
+            var readyWv: WebView? = null
+        }
+    }
+
     AndroidView(
         modifier = modifier,
         factory = { ctx ->
@@ -601,17 +615,47 @@ fun BrowserWebView(
             containerRef[0] = container
             pool.destroyMissing(openTabIds)
             val wv = ensureWebView(tabId, url)
-            wv.settings.javaScriptEnabled = javascriptEnabled
+            val dataSaverOn = viewModel.prefs.dataSaver.value
+            val allow3p = allowThirdPartyCookies(viewModel)
+            if (applied.js != javascriptEnabled) {
+                wv.settings.javaScriptEnabled = javascriptEnabled
+                applied.js = javascriptEnabled
+            }
             wv.settings.javaScriptCanOpenWindowsAutomatically = true
             wv.settings.setSupportMultipleWindows(true)
-            wv.settings.loadsImagesAutomatically = !viewModel.prefs.dataSaver.value
-            wv.settings.textZoom = textZoom.coerceIn(50, 200)
+            if (applied.dataSaver != dataSaverOn) {
+                wv.settings.loadsImagesAutomatically = !dataSaverOn
+                applied.dataSaver = dataSaverOn
+            }
+            val zoom = textZoom.coerceIn(50, 200)
+            if (applied.zoom != zoom) {
+                wv.settings.textZoom = zoom
+                applied.zoom = zoom
+            }
             holder.blockPopups = blockPopups
-            CookieManager.getInstance().setAcceptThirdPartyCookies(wv, allowThirdPartyCookies(viewModel))
-            wv.applyUa(desktopMode, defaultUa)
-            pool.showOnly(container, tabId)
+            applied.blockPopups = blockPopups
+            if (applied.thirdParty != allow3p) {
+                CookieManager.getInstance().setAcceptThirdPartyCookies(wv, allow3p)
+                applied.thirdParty = allow3p
+            }
+            if (applied.desktop != desktopMode) {
+                wv.applyUa(desktopMode, defaultUa)
+                applied.desktop = desktopMode
+            }
+            if (applied.tabId != tabId) {
+                pool.showOnly(container, tabId)
+                applied.tabId = tabId
+            } else {
+                // Aynı sekme: yalnızca görünürlük doğrula (ağır destroy/reparent yok)
+                if (wv.parent !== container) {
+                    pool.showOnly(container, tabId)
+                }
+            }
             holder.keepPopupHostOnTop(container)
-            onWebViewReady(wv)
+            if (applied.readyWv !== wv) {
+                applied.readyWv = wv
+                onWebViewReady(wv)
+            }
         }
     )
 

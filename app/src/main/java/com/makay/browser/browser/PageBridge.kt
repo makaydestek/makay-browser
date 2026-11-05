@@ -88,11 +88,14 @@ object PageBridgeScript {
               if (window.__makayWatch) return;
               window.__makayWatch = true;
               var last = 0;
+              var lastY = -1;
               window.addEventListener('scroll', function(){
                 var y = (window.scrollY || window.pageYOffset || 0) | 0;
                 var now = Date.now();
-                if (now - last < 120) return;
+                if (now - last < 200) return;
+                if (Math.abs(y - lastY) < 48) return;
                 last = now;
+                lastY = y;
                 try { MakayBridge.onScroll(y); } catch (e) {}
               }, {passive:true});
             """.trimIndent()

@@ -196,6 +196,7 @@ fun BrowserApp(viewModel: BrowserViewModel) {
     val sslUrl by viewModel.sslPrompt.collectAsState()
     val isDefault by viewModel.isDefaultBrowser.collectAsState()
     var webRef by remember { mutableStateOf<WebView?>(null) }
+    val scrollY by viewModel.scrollY.collectAsState()
     var secretPin by remember { mutableStateOf("") }
     var showSecretPin by remember { mutableStateOf(false) }
     var setSecretPinMode by remember { mutableStateOf(false) }
@@ -432,13 +433,13 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                             onConsumeFindNav = viewModel::consumePendingFindNav,
                             onConsumeNav = viewModel::consumePendingNav,
                             onConsumeScroll = viewModel::consumePendingScroll,
-                            onWebViewReady = { webRef = it }
+                            onWebViewReady = { w -> if (webRef !== w) webRef = w }
                         )
                     }
                 }
 
                 // Samsung: kaydırırken üste/alta git
-                if (tab.url.isNotBlank() && ui.scrollY > 360) {
+                if (tab.url.isNotBlank() && scrollY > 360) {
                     Column(
                         Modifier
                             .align(Alignment.BottomEnd)

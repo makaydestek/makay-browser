@@ -98,7 +98,6 @@ data class BrowserUiState(
     val passwordOffer: PasswordOffer? = null,
     val passwordSave: PasswordSaveOffer? = null,
     val siteCertificate: SiteCertificateInfo? = null,
-    val scrollY: Int = 0,
     val pendingScroll: String? = null,
     /** Google SSO üst penceresi açık — kaydırma/gesture çakışmasını önlemek için */
     val oauthOverlayVisible: Boolean = false
@@ -478,10 +477,20 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * Kaydırma konumu ana [ui] state'inden ayrı tutulur.
+     * Aksi halde her kaydırmada tüm Compose + WebView update bloğu çalışır (giriş sonrası donma).
+     */
+    private val _scrollY = MutableStateFlow(0)
+    val scrollY: StateFlow<Int> = _scrollY.asStateFlow()
+
     fun onScrollY(y: Int) {
-        if (kotlin.math.abs(y - _ui.value.scrollY) > 24) {
-            _ui.update { it.copy(scrollY = y.coerceAtLeast(0)) }
-        }
+        val next = y.coerceAtLeast(0)
+        val cur = _scrollY.value
+        // FAB eşiği (~360) civası dışında seyrek güncelle
+        val threshold = if (cur < 400 && next < 400) 80 else 48
+        if (kotlin.math.abs(next - cur) < threshold) return
+        _scrollY.value = next
     }
 
     fun scrollToTop() = _ui.update { it.copy(pendingScroll = "top") }
@@ -733,15 +742,23 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun onPageStarted(url: String) {
+        _scrollY.value = 0
         patchActive { it.copy(url = url, isLoading = true, progress = 0, title = it.title) }
-        _ui.update { it.copy(addressText = url, scrollY = 0, siteCertificate = null) }
+        _ui.update { it.copy(addressText = url, siteCertificate = null) }
     }
 
     fun onSiteCertificate(info: SiteCertificateInfo?) {
+        if (_ui.value.siteCertificate == info) return
         _ui.update { it.copy(siteCertificate = info) }
     }
 
-    fun onProgress(p: Int) = patchActive { it.copy(progress = p) }
+    fun onProgress(p: Int) {
+        val tab = activeTab() ?: return
+        // Her %1 için yeniden çizim yapma — giriş sonrası ağır sayfalarda jank önler
+        if (tab.progress == p) return
+        if (p < 100 && kotlin.math.abs(p - tab.progress) < 8) return
+        patchActive { it.copy(progress = p) }
+    }
 
     fun onPageFinished(url: String, title: String, canBack: Boolean, canForward: Boolean) {
         patchActive {
@@ -775,6 +792,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun onNavigationState(canBack: Boolean, canForward: Boolean) {
+        val tab = activeTab() ?: return
+        if (tab.canGoBack == canBack && tab.canGoForward == canForward) return
         patchActive { it.copy(canGoBack = canBack, canGoForward = canForward) }
     }
 
