@@ -923,15 +923,41 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun moveBookmark(item: BookmarkEntity, folder: String) {
+        moveBookmarks(listOf(item.id), folder)
+    }
+
+    fun moveBookmarks(ids: List<Long>, folder: String) {
         val name = folder.trim().ifBlank { "Genel" }
+        if (ids.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
-            db.bookmarks().setFolder(item.id, name)
-            snack("Yer imi taşındı")
+            db.bookmarks().setFolderForIds(ids, name)
+            snack(
+                if (ids.size == 1) "Yer imi «$name» klasörüne taşındı"
+                else "${ids.size} yer imi «$name» klasörüne taşındı"
+            )
         }
     }
 
     fun deleteBookmark(item: BookmarkEntity) {
-        viewModelScope.launch(Dispatchers.IO) { db.bookmarks().delete(item) }
+        deleteBookmarks(listOf(item.id))
+    }
+
+    fun deleteBookmarks(ids: List<Long>) {
+        if (ids.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            db.bookmarks().deleteByIds(ids)
+            snack(if (ids.size == 1) "Yer imi silindi" else "${ids.size} yer imi silindi")
+        }
+    }
+
+    fun renameBookmarkFolder(oldName: String, newName: String) {
+        val from = oldName.trim().ifBlank { return }
+        val to = newName.trim().ifBlank { "Genel" }
+        if (from == to) return
+        viewModelScope.launch(Dispatchers.IO) {
+            db.bookmarks().renameFolder(from, to, _ui.value.secretMode)
+            snack("Klasör «$to» olarak yeniden adlandırıldı")
+        }
     }
 
     private val _bookmarkTransferBusy = MutableStateFlow(false)

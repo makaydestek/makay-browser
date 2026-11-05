@@ -33,6 +33,15 @@ interface BookmarkDao {
 
     @Query("UPDATE bookmarks SET folder = :folder WHERE id = :id")
     suspend fun setFolder(id: Long, folder: String)
+
+    @Query("UPDATE bookmarks SET folder = :folder WHERE id IN (:ids)")
+    suspend fun setFolderForIds(ids: List<Long>, folder: String)
+
+    @Query("DELETE FROM bookmarks WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<Long>)
+
+    @Query("UPDATE bookmarks SET folder = :newFolder WHERE folder = :oldFolder AND secretOnly = :secret")
+    suspend fun renameFolder(oldFolder: String, newFolder: String, secret: Boolean)
 }
 
 @Dao
