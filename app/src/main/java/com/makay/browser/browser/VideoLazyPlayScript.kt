@@ -1,8 +1,8 @@
 package com.makay.browser.browser
 
 /**
- * Kaydırırken otomatik oynayan feed videolarını kontrol eder.
- * [delayMs]: ekranda sabit kalma süresi (0 = yalnızca kullanıcı dokununca oynar).
+ * Hafif video kontrolü — kaydırırken DOM tarama / MutationObserver fırtınası yapmaz.
+ * Scroll sırasında iş ertelenir; idle olunca sınırlı sayıda video izlenir.
  */
 object VideoLazyPlayScript {
 
@@ -11,11 +11,21 @@ object VideoLazyPlayScript {
         return """
 (function(){
   var DELAY_MS = $ms;
-  if (window.__makayLazyVideo && window.__makayLazyVideoDelay === DELAY_MS) return;
-  window.__makayLazyVideo = true;
-  window.__makayLazyVideoDelay = DELAY_MS;
+  var api = window.__makayLazyVideoApi;
+  if (api) {
+    api.setDelay(DELAY_MS);
+    return;
+  }
+
   var timers = new WeakMap();
   var allowed = new WeakSet();
+  var watched = new Set();
+  var pendingNodes = [];
+  var scrolling = false;
+  var scrollIdleT = 0;
+  var mutT = 0;
+  var io = null;
+  var MAX_WATCH = 16;
 
   function clearTimer(v){
     var t = timers.get(v);
@@ -24,18 +34,19 @@ object VideoLazyPlayScript {
 
   function pauseVideo(v){
     clearTimer(v);
-    try { if (!v.paused) v.pause(); } catch (e) {}
+    try { if (v && !v.paused) v.pause(); } catch (e) {}
   }
 
   function armPlay(v){
+    if (!v || DELAY_MS <= 0 || scrolling) return;
     clearTimer(v);
-    if (DELAY_MS <= 0) return;
     if (allowed.has(v)) {
       try { var p = v.play(); if (p && p.catch) p.catch(function(){}); } catch (e) {}
       return;
     }
     timers.set(v, setTimeout(function(){
       timers.delete(v);
+      if (scrolling) return;
       allowed.add(v);
       try {
         v.muted = v.muted || v.hasAttribute('muted');
@@ -46,93 +57,131 @@ object VideoLazyPlayScript {
   }
 
   function onVis(entries){
-    entries.forEach(function(en){
+    if (scrolling) return;
+    for (var i = 0; i < entries.length; i++) {
+      var en = entries[i];
       var v = en.target;
-      if (!v || v.tagName !== 'VIDEO') return;
-      if (en.isIntersecting && en.intersectionRatio >= 0.55) {
-        armPlay(v);
-      } else {
-        allowed.delete(v);
-        pauseVideo(v);
-      }
-    });
+      if (!v || v.tagName !== 'VIDEO') continue;
+      if (en.isIntersecting && en.intersectionRatio >= 0.6) armPlay(v);
+      else { allowed.delete(v); pauseVideo(v); }
+    }
   }
 
-  if (window.__makayLazyVideoIo) {
-    try { window.__makayLazyVideoIo.disconnect(); } catch (e) {}
-  }
-  var io = null;
   try {
-    io = new IntersectionObserver(onVis, { threshold: [0, 0.55, 0.9] });
-    window.__makayLazyVideoIo = io;
-  } catch (e3) {}
+    io = new IntersectionObserver(onVis, { threshold: [0, 0.6], rootMargin: '0px' });
+  } catch (e3) { io = null; }
+
+  function pruneWatched(){
+    if (watched.size <= MAX_WATCH) return;
+    var list = Array.from(watched);
+    var drop = list.length - MAX_WATCH;
+    for (var i = 0; i < drop; i++) {
+      var v = list[i];
+      watched.delete(v);
+      try { if (io) io.unobserve(v); } catch (e) {}
+      pauseVideo(v);
+      allowed.delete(v);
+    }
+  }
 
   function watch(v){
-    if (!v) return;
-    if (v.__makayLazy) {
-      if (io) try { io.observe(v); } catch (e) {}
-      return;
-    }
-    v.__makayLazy = true;
+    if (!v || v.tagName !== 'VIDEO' || watched.has(v)) return;
+    if (!v.isConnected) return;
+    watched.add(v);
     try {
-      v.setAttribute('preload', 'metadata');
+      v.setAttribute('preload', 'none');
       v.autoplay = false;
       v.removeAttribute('autoplay');
     } catch (e4) {}
-    v.addEventListener('play', function(ev){
-      if (allowed.has(v)) return;
-      if (ev.isTrusted) {
-        allowed.add(v);
-        clearTimer(v);
-        return;
-      }
-      try { v.pause(); } catch (e5) {}
-    }, true);
-    if (io) io.observe(v);
-    else pauseVideo(v);
+    if (io) try { io.observe(v); } catch (e5) {}
+    pruneWatched();
   }
 
-  function scan(){
-    document.querySelectorAll('video').forEach(watch);
+  function collectVideos(root, out){
+    if (!root) return;
+    if (root.tagName === 'VIDEO') { out.push(root); return; }
+    if (root.querySelectorAll) {
+      var list = root.querySelectorAll('video');
+      for (var i = 0; i < list.length; i++) out.push(list[i]);
+    }
   }
 
-  scan();
-  if (!window.__makayLazyVideoMo) {
-    try {
-      var mo = new MutationObserver(function(muts){
+  function flushPending(){
+    if (scrolling) return;
+    var batch = pendingNodes;
+    pendingNodes = [];
+    var found = [];
+    for (var i = 0; i < batch.length; i++) collectVideos(batch[i], found);
+    for (var j = 0; j < found.length; j++) watch(found[j]);
+  }
+
+  function queueNode(n){
+    if (!n || n.nodeType !== 1) return;
+    pendingNodes.push(n);
+    if (pendingNodes.length > 40) pendingNodes = pendingNodes.slice(-20);
+  }
+
+  function initialScan(){
+    var list = document.querySelectorAll('video');
+    var n = Math.min(list.length, MAX_WATCH);
+    for (var i = 0; i < n; i++) watch(list[i]);
+  }
+
+  function onScroll(){
+    scrolling = true;
+    // Kaydırırken bekleyen oynatma zamanlayıcılarını iptal et
+    watched.forEach(function(v){ clearTimer(v); });
+    clearTimeout(scrollIdleT);
+    scrollIdleT = setTimeout(function(){
+      scrolling = false;
+      flushPending();
+    }, 320);
+  }
+
+  window.addEventListener('scroll', onScroll, {passive:true, capture:true});
+
+  try {
+    var mo = new MutationObserver(function(muts){
+      if (scrolling) {
+        // Scroll sırasında sadece kuyruğa al, tarama yapma
         for (var i = 0; i < muts.length; i++) {
-          if (muts[i].addedNodes && muts[i].addedNodes.length) { scan(); break; }
+          var ns = muts[i].addedNodes;
+          if (!ns) continue;
+          for (var j = 0; j < ns.length; j++) queueNode(ns[j]);
         }
-      });
-      mo.observe(document.documentElement || document.body, { childList: true, subtree: true });
-      window.__makayLazyVideoMo = mo;
-    } catch (e6) {}
-  }
-
-  var scrolling = false, scrollT = 0;
-  if (!window.__makayLazyVideoScroll) {
-    window.__makayLazyVideoScroll = true;
-    window.addEventListener('scroll', function(){
-      scrolling = true;
-      clearTimeout(scrollT);
-      scrollT = setTimeout(function(){ scrolling = false; }, 180);
-    }, {passive:true});
-    document.addEventListener('play', function(ev){
-      var v = ev.target;
-      if (!v || v.tagName !== 'VIDEO') return;
-      if (allowed.has(v)) return;
-      if (ev.isTrusted) {
-        allowed.add(v);
-        clearTimer(v);
         return;
       }
-      try { v.pause(); } catch (e7) {}
-    }, true);
-  }
+      clearTimeout(mutT);
+      for (var a = 0; a < muts.length; a++) {
+        var nodes = muts[a].addedNodes;
+        if (!nodes) continue;
+        for (var b = 0; b < nodes.length; b++) queueNode(nodes[b]);
+      }
+      mutT = setTimeout(flushPending, 400);
+    });
+    mo.observe(document.documentElement || document.body, { childList: true, subtree: true });
+  } catch (e6) {}
+
+  document.addEventListener('play', function(ev){
+    var v = ev.target;
+    if (!v || v.tagName !== 'VIDEO') return;
+    if (allowed.has(v)) return;
+    if (ev.isTrusted) {
+      allowed.add(v);
+      clearTimer(v);
+      return;
+    }
+    try { v.pause(); } catch (e7) {}
+  }, true);
+
+  initialScan();
+
+  window.__makayLazyVideoApi = {
+    setDelay: function(ms){ DELAY_MS = ms|0; }
+  };
 })();
 """.trimIndent()
     }
 
-    /** Geriye dönük sabit — varsayılan 1.5 sn */
-    val ENABLE: String get() = enable(1500)
+    val ENABLE: String get() = enable(2000)
 }

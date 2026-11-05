@@ -749,9 +749,9 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     fun onProgress(p: Int) {
         val tab = activeTab() ?: return
-        // Her %1 için yeniden çizim yapma — giriş sonrası ağır sayfalarda jank önler
+        // Progress çizimi pahalı — seyrek güncelle (kaydırma sırasında jank önler)
         if (tab.progress == p) return
-        if (p < 100 && kotlin.math.abs(p - tab.progress) < 8) return
+        if (p in 1..99 && kotlin.math.abs(p - tab.progress) < 20) return
         patchActive { it.copy(progress = p) }
     }
 

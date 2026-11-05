@@ -483,10 +483,8 @@ fun BrowserWebView(
                 override fun onPageStarted(view: WebView?, pageUrl: String?, favicon: Bitmap?) {
                     val u = pageUrl.orEmpty()
                     bridge.pageOrigin = u
-                    // FedCM / lazy-video tıklama ve kaydırmadan önce hazır olsun
+                    // FedCM erken; lazy-video yalnızca sayfa bitince (kaydırma jank'ı olmasın)
                     view?.evaluateJavascript(PageBridgeScript.ssoAssist(), null)
-                    val delayMs = viewModel.prefs.videoAutoplayDelaySec.value.coerceIn(0, 5) * 1000
-                    view?.evaluateJavascript(VideoLazyPlayScript.enable(delayMs), null)
                     if (viewModel.ui.value.activeTabId != tab) return
                     if (viewModel.prefs.safeBrowsing.value &&
                         SafeBrowsing.isDangerous(u) &&
