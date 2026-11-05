@@ -478,19 +478,14 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Kaydırma konumu ana [ui] state'inden ayrı tutulur.
-     * Aksi halde her kaydırmada tüm Compose + WebView update bloğu çalışır (giriş sonrası donma).
+     * Yalnızca «yukarı/aşağı» FAB görünürlüğü — sürekli px güncellemesi Compose'u kilitlemesin.
      */
-    private val _scrollY = MutableStateFlow(0)
-    val scrollY: StateFlow<Int> = _scrollY.asStateFlow()
+    private val _showScrollFabs = MutableStateFlow(false)
+    val showScrollFabs: StateFlow<Boolean> = _showScrollFabs.asStateFlow()
 
     fun onScrollY(y: Int) {
-        val next = y.coerceAtLeast(0)
-        val cur = _scrollY.value
-        // FAB eşiği (~360) civası dışında seyrek güncelle
-        val threshold = if (cur < 400 && next < 400) 80 else 48
-        if (kotlin.math.abs(next - cur) < threshold) return
-        _scrollY.value = next
+        val show = y > 360
+        if (_showScrollFabs.value != show) _showScrollFabs.value = show
     }
 
     fun scrollToTop() = _ui.update { it.copy(pendingScroll = "top") }
@@ -742,7 +737,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun onPageStarted(url: String) {
-        _scrollY.value = 0
+        _showScrollFabs.value = false
         patchActive { it.copy(url = url, isLoading = true, progress = 0, title = it.title) }
         _ui.update { it.copy(addressText = url, siteCertificate = null) }
     }
@@ -1491,10 +1486,9 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         adBlock.shouldBlock(url, prefs.trackingProtection.value)
 
     private fun injectPageHelpers() {
+        val delayMs = prefs.videoAutoplayDelaySec.value.coerceIn(0, 5) * 1000
         val scripts = buildString {
-            if (prefs.videoAssistant.value || extensions().any { it.id == "adblock" && it.enabled }) {
-                // video
-            }
+            append(VideoLazyPlayScript.enable(delayMs))
             if (prefs.videoAssistant.value) append(VideoAssistantScript.ENABLE)
             if (prefs.forceDark.value || extensions().any { it.id == "dark" && it.enabled }) {
                 append(ForceDarkScript.ENABLE)

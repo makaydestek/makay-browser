@@ -47,6 +47,7 @@ import com.makay.browser.browser.DownloadHelper
 import com.makay.browser.browser.MakayJsBridge
 import com.makay.browser.browser.PageBridgeScript
 import com.makay.browser.browser.SafeBrowsing
+import com.makay.browser.browser.VideoLazyPlayScript
 import com.makay.browser.browser.toSiteInfo
 import com.makay.browser.data.TrackingProtection
 import kotlinx.coroutines.CoroutineScope
@@ -482,8 +483,10 @@ fun BrowserWebView(
                 override fun onPageStarted(view: WebView?, pageUrl: String?, favicon: Bitmap?) {
                     val u = pageUrl.orEmpty()
                     bridge.pageOrigin = u
-                    // FedCM / window.open yamaları tıklamadan önce hazır olsun
+                    // FedCM / lazy-video tıklama ve kaydırmadan önce hazır olsun
                     view?.evaluateJavascript(PageBridgeScript.ssoAssist(), null)
+                    val delayMs = viewModel.prefs.videoAutoplayDelaySec.value.coerceIn(0, 5) * 1000
+                    view?.evaluateJavascript(VideoLazyPlayScript.enable(delayMs), null)
                     if (viewModel.ui.value.activeTabId != tab) return
                     if (viewModel.prefs.safeBrowsing.value &&
                         SafeBrowsing.isDangerous(u) &&
@@ -525,7 +528,8 @@ fun BrowserWebView(
                     )
                     viewModel.onSiteCertificate(view?.certificate.toSiteInfo())
                     val capture = viewModel.acceptsPasswordBridge()
-                    view?.evaluateJavascript(PageBridgeScript.watchers(capture), null)
+                    val delayMs = viewModel.prefs.videoAutoplayDelaySec.value.coerceIn(0, 5) * 1000
+                    view?.evaluateJavascript(PageBridgeScript.watchers(capture, delayMs), null)
                 }
 
                 override fun doUpdateVisitedHistory(

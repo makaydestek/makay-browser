@@ -172,6 +172,7 @@ fun BrowserApp(viewModel: BrowserViewModel) {
     val searchEngine by viewModel.prefs.searchEngine.collectAsState()
     val homePage by viewModel.prefs.homePage.collectAsState()
     val videoAssist by viewModel.prefs.videoAssistant.collectAsState()
+    val videoAutoplayDelaySec by viewModel.prefs.videoAutoplayDelaySec.collectAsState()
     val forceDark by viewModel.prefs.forceDark.collectAsState()
     val dataSaver by viewModel.prefs.dataSaver.collectAsState()
     val textZoom by viewModel.prefs.textZoom.collectAsState()
@@ -196,7 +197,7 @@ fun BrowserApp(viewModel: BrowserViewModel) {
     val sslUrl by viewModel.sslPrompt.collectAsState()
     val isDefault by viewModel.isDefaultBrowser.collectAsState()
     var webRef by remember { mutableStateOf<WebView?>(null) }
-    val scrollY by viewModel.scrollY.collectAsState()
+    val showScrollFabs by viewModel.showScrollFabs.collectAsState()
     var secretPin by remember { mutableStateOf("") }
     var showSecretPin by remember { mutableStateOf(false) }
     var setSecretPinMode by remember { mutableStateOf(false) }
@@ -439,7 +440,7 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                 }
 
                 // Samsung: kaydırırken üste/alta git
-                if (tab.url.isNotBlank() && scrollY > 360) {
+                if (tab.url.isNotBlank() && showScrollFabs) {
                     Column(
                         Modifier
                             .align(Alignment.BottomEnd)
@@ -644,6 +645,7 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                         trackingProtection = trackingProtection,
                         safeBrowsing = safeBrowsing,
                         videoAssist = videoAssist,
+                        videoAutoplayDelaySec = videoAutoplayDelaySec,
                         forceDark = forceDark,
                         dataSaver = dataSaver,
                         textZoom = textZoom,
@@ -668,6 +670,7 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                         onTracking = { viewModel.prefs.setTrackingProtection(it) },
                         onSafe = { viewModel.prefs.setSafeBrowsing(it) },
                         onVideo = { viewModel.prefs.setVideoAssistant(it) },
+                        onVideoAutoplayDelay = { viewModel.prefs.setVideoAutoplayDelaySec(it) },
                         onDark = { viewModel.prefs.setForceDark(it) },
                         onData = { viewModel.prefs.setDataSaver(it) },
                         onTextZoom = { viewModel.prefs.setTextZoom(it) },

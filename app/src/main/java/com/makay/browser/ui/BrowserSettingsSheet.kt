@@ -80,6 +80,7 @@ internal fun SettingsSheet(
     trackingProtection: TrackingProtection,
     safeBrowsing: Boolean,
     videoAssist: Boolean,
+    videoAutoplayDelaySec: Int,
     forceDark: Boolean,
     dataSaver: Boolean,
     textZoom: Int,
@@ -101,6 +102,7 @@ internal fun SettingsSheet(
     onTracking: (TrackingProtection) -> Unit,
     onSafe: (Boolean) -> Unit,
     onVideo: (Boolean) -> Unit,
+    onVideoAutoplayDelay: (Int) -> Unit,
     onDark: (Boolean) -> Unit,
     onData: (Boolean) -> Unit,
     onTextZoom: (Int) -> Unit,
@@ -271,6 +273,30 @@ internal fun SettingsSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(bottom = 8.dp)
             )
+        }
+        item {
+            Column(Modifier.padding(vertical = 8.dp)) {
+                Text(
+                    if (videoAutoplayDelaySec == 0) {
+                        "Video otomatik oynatma: Kapalı (yalnızca dokununca)"
+                    } else {
+                        "Video otomatik oynatma: ${videoAutoplayDelaySec} sn sonra"
+                    },
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    "Kaydırırken videolar hemen oynamaz; üzerinde bu kadar bekleyince başlar.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp, bottom = 4.dp)
+                )
+                Slider(
+                    value = videoAutoplayDelaySec.toFloat(),
+                    onValueChange = { onVideoAutoplayDelay(it.toInt()) },
+                    valueRange = 0f..5f,
+                    steps = 4
+                )
+            }
         }
         item { SwitchRow("Koyu tema zorla", forceDark, onDark) }
         item { SwitchRow("Veri tasarrufu", dataSaver, onData) }

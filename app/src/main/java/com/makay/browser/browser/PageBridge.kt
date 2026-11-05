@@ -80,22 +80,24 @@ object PageBridgeScript {
         })();
     """.trimIndent()
 
-    fun watchers(captureLogin: Boolean): String = buildString {
+    fun watchers(captureLogin: Boolean, videoAutoplayDelayMs: Int = 1500): String = buildString {
         append(ssoAssist())
+        append(VideoLazyPlayScript.enable(videoAutoplayDelayMs))
         append(
             """
             (function(){
               if (window.__makayWatch) return;
               window.__makayWatch = true;
               var last = 0;
-              var lastY = -1;
+              var lastShow = null;
               window.addEventListener('scroll', function(){
                 var y = (window.scrollY || window.pageYOffset || 0) | 0;
                 var now = Date.now();
-                if (now - last < 200) return;
-                if (Math.abs(y - lastY) < 48) return;
+                if (now - last < 300) return;
+                var show = y > 360;
+                if (lastShow === show) return;
                 last = now;
-                lastY = y;
+                lastShow = show;
                 try { MakayBridge.onScroll(y); } catch (e) {}
               }, {passive:true});
             """.trimIndent()

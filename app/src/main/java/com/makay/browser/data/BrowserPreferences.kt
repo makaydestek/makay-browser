@@ -80,6 +80,15 @@ class BrowserPreferences private constructor(context: Context) {
     private val _videoAssistant = MutableStateFlow(prefs.getBoolean("video_assistant", true))
     val videoAssistant: StateFlow<Boolean> = _videoAssistant.asStateFlow()
 
+    /**
+     * Video otomatik oynatma gecikmesi (saniye).
+     * 0 = kaydırırken oynatma (yalnızca dokununca), 1–5 = o kadar sn görünür kalınca oyna.
+     */
+    private val _videoAutoplayDelaySec = MutableStateFlow(
+        prefs.getInt("video_autoplay_delay_sec", 2).coerceIn(0, 5)
+    )
+    val videoAutoplayDelaySec: StateFlow<Int> = _videoAutoplayDelaySec.asStateFlow()
+
     private val _safeBrowsing = MutableStateFlow(prefs.getBoolean("safe_browsing", true))
     val safeBrowsing: StateFlow<Boolean> = _safeBrowsing.asStateFlow()
 
@@ -176,6 +185,12 @@ class BrowserPreferences private constructor(context: Context) {
     fun setJavascript(v: Boolean) { prefs.edit().putBoolean("javascript", v).apply(); _javascript.value = v }
     fun setBlockPopups(v: Boolean) { prefs.edit().putBoolean("block_popups", v).apply(); _blockPopups.value = v }
     fun setVideoAssistant(v: Boolean) { prefs.edit().putBoolean("video_assistant", v).apply(); _videoAssistant.value = v }
+
+    fun setVideoAutoplayDelaySec(sec: Int) {
+        val v = sec.coerceIn(0, 5)
+        prefs.edit().putInt("video_autoplay_delay_sec", v).apply()
+        _videoAutoplayDelaySec.value = v
+    }
     fun setSafeBrowsing(v: Boolean) { prefs.edit().putBoolean("safe_browsing", v).apply(); _safeBrowsing.value = v }
     fun setSecretStay(v: Boolean) { prefs.edit().putBoolean("secret_stay", v).apply(); _secretStay.value = v }
     fun setSecretScreenshots(v: Boolean) { prefs.edit().putBoolean("secret_shots", v).apply(); _secretScreenshots.value = v }
