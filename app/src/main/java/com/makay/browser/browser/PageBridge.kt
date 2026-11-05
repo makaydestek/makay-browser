@@ -58,33 +58,14 @@ class MakayJsBridge(private val viewModel: BrowserViewModel) {
 object PageBridgeScript {
     /**
      * Google / SSO yardımcıları.
-     *
-     * Popup WebView'de Google hesap sayfası çoğu zaman boş açılıp window.close() ile kapanır.
-     * www.google.com.tr ile aynı yol: hesap URL'sini **aynı sekmede** aç (redirect ile siteye dönüş).
+     * FedCM WebView'de yok → popup (window.open) yoluna düşsün.
+     * Hesap URL'sini aynı sekmede AÇMA: site yok olunca giriş sonrası beyaz sayfada kalınır.
+     * window.open → native onCreateWindow overlay (opener korunur, site arkada kalır).
      */
     fun ssoAssist(): String = """
         (function(){
           if (window.__makaySso) return;
           window.__makaySso = true;
-          function isAuth(u){
-            u = String(u || '');
-            return /accounts\.google\.|account\.google\.|appleid\.apple\.|login\.microsoftonline\.|login\.live\.|oauth2\.googleapis\.|facebook\.com\/.*(oauth|login|dialog)|\/o\/oauth2|\/gsi\//i.test(u);
-          }
-          function goAuth(u){
-            try { window.location.assign(u); } catch (e) {}
-            return {
-              closed: false,
-              close: function(){},
-              focus: function(){},
-              blur: function(){},
-              postMessage: function(){},
-              location: {
-                href: u,
-                assign: function(x){ try { window.location.assign(x); } catch (e) {} },
-                replace: function(x){ try { window.location.replace(x); } catch (e) {} }
-              }
-            };
-          }
           try {
             if (navigator.credentials && navigator.credentials.get) {
               var _get = navigator.credentials.get.bind(navigator.credentials);
@@ -96,32 +77,6 @@ object PageBridgeScript {
               };
             }
           } catch (e) {}
-          try {
-            var _open = window.open;
-            window.open = function(url, name, specs){
-              var u = url == null ? '' : String(url);
-              if (isAuth(u)) return goAuth(u);
-              var w = null;
-              try { w = _open.call(window, url, name, specs); } catch (err) {}
-              return w;
-            };
-          } catch (e3) {}
-          // target=_blank hesap linklerini de aynı sekmede tut
-          try {
-            document.addEventListener('click', function(ev){
-              var t = ev.target;
-              if (!t || !t.closest) return;
-              var a = t.closest('a[href]');
-              if (!a) return;
-              var href = a.href || '';
-              if (!isAuth(href)) return;
-              if (a.target === '_blank' || (a.getAttribute('rel') || '').indexOf('noopener') >= 0) {
-                ev.preventDefault();
-                ev.stopPropagation();
-                goAuth(href);
-              }
-            }, true);
-          } catch (e4) {}
         })();
     """.trimIndent()
 

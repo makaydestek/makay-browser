@@ -41,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import com.makay.browser.browser.BrowserOauthFlow
 import com.makay.browser.browser.BrowserViewModel
 import com.makay.browser.browser.DownloadHelper
 import com.makay.browser.browser.MakayJsBridge
@@ -262,55 +263,128 @@ fun BrowserWebView(
                     isUserGesture: Boolean,
                     resultMsg: Message?
                 ): Boolean {
-                    // Spam pop-up: jest yoksa ve engel açıksa reddet.
-                    // Google hesabı: asla ayrı popup WebView'e verme — boş açılıp kapanıyor.
-                    // www.google.com.tr ile aynı: ana sekmede yükle, bitince siteye redirect.
                     if (holder.blockPopups && !isUserGesture) return false
                     val parent = view ?: return false
                     val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                    val root = containerRef[0]
+                        ?: (parent.parent as? FrameLayout)
+                        ?: return false
 
+                    // Samsung Internet modeli: site (opener) yerinde, Google alt pencerede,
+                    // ortak CookieManager profili, bitince siteye dönüş.
+                    holder.oauthReturnUrl = parent.url?.takeIf {
+                        it.startsWith("http") && !BrowserOauthFlow.isAuthOrAccountUrl(it)
+                    }
                     holder.dismissOauthPopup()
-                    val temp = WebView(ctx).apply {
+                    val host = holder.ensurePopupHost(root)
+
+                    fun finishSamsungStyle(target: String?) {
+                        parent.post {
+                            CookieManager.getInstance().flush()
+                            when {
+                                !target.isNullOrBlank() -> parent.loadUrl(target)
+                                else -> {
+                                    // Ortak çerez kavanozu: site oturumu çoğu zaman yazılmıştır → yenile
+                                    val ret = holder.oauthReturnUrl
+                                    if (!ret.isNullOrBlank() &&
+                                        BrowserOauthFlow.isAuthOrAccountUrl(parent.url.orEmpty())
+                                    ) {
+                                        parent.loadUrl(ret)
+                                    } else {
+                                        parent.reload()
+                                    }
+                                }
+                            }
+                            parent.evaluateJavascript(
+                                "try{window.dispatchEvent(new Event('focus'));}catch(e){}",
+                                null
+                            )
+                            holder.dismissOauthPopup()
+                        }
+                    }
+
+                    val popup = WebView(ctx).apply {
+                        layoutParams = FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                        setBackgroundColor(Color.WHITE)
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
+                        settings.databaseEnabled = true
+                        settings.setSupportMultipleWindows(false)
+                        settings.javaScriptCanOpenWindowsAutomatically = true
+                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                        settings.userAgentString = chromeLikeUa(defaultUa, desktopMode)
                         CookieManager.getInstance().setAcceptCookie(true)
                         CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                        applyUa(desktopMode, defaultUa)
+                        webChromeClient = object : WebChromeClient() {
+                            override fun onCloseWindow(window: WebView?) {
+                                // Samsung: hesap penceresi kapanır → site yenilenir / devam eder
+                                finishSamsungStyle(null)
+                            }
+                        }
                         webViewClient = object : WebViewClient() {
-                            private var handled = false
-                            private fun adopt(u: String) {
-                                if (handled) return
-                                if (u.isBlank() || u.startsWith("about:", true)) return
-                                handled = true
-                                parent.post {
-                                    if (handleNonHttpUrl(ctx, parent, u)) {
-                                        destroyQuietly(this@apply)
-                                        return@post
-                                    }
-                                    if (isAuthOrAccountUrl(u)) {
-                                        // Aynı sekme = çalışan Google oturum yolu
-                                        parent.loadUrl(u)
-                                    } else {
-                                        viewModel.newTab(u)
-                                    }
-                                    destroyQuietly(this@apply)
+                            private fun handleNav(u: String): Boolean {
+                                if (u.isBlank()) return false
+                                if (handleNonHttpUrl(ctx, parent, u)) {
+                                    finishSamsungStyle(null)
+                                    return true
                                 }
+                                val back = BrowserOauthFlow.resolveReturnToSite(
+                                    openerUrl = holder.oauthReturnUrl ?: parent.url.orEmpty(),
+                                    popupUrl = u
+                                )
+                                if (back != null) {
+                                    finishSamsungStyle(back)
+                                    return true
+                                }
+                                if (BrowserOauthFlow.isCompletionPage(u)) {
+                                    finishSamsungStyle(null)
+                                    return true
+                                }
+                                return false
                             }
 
                             override fun shouldOverrideUrlLoading(
                                 v: WebView?,
                                 request: WebResourceRequest?
-                            ): Boolean {
-                                adopt(request?.url?.toString().orEmpty())
-                                return true
-                            }
+                            ): Boolean = handleNav(request?.url?.toString().orEmpty())
 
                             override fun onPageStarted(v: WebView?, pageUrl: String?, favicon: Bitmap?) {
-                                adopt(pageUrl.orEmpty())
+                                val u = pageUrl.orEmpty()
+                                if (u.isNotBlank()) handleNav(u)
+                            }
+
+                            override fun onPageFinished(v: WebView?, pageUrl: String?) {
+                                val u = pageUrl.orEmpty()
+                                CookieManager.getInstance().flush()
+                                if (handleNav(u)) return
+                                if (BrowserOauthFlow.isCompletionPage(u)) {
+                                    v?.postDelayed({
+                                        if (holder.popupWebView === v) finishSamsungStyle(null)
+                                    }, 700)
+                                    return
+                                }
+                                if (BrowserOauthFlow.isAuthOrAccountUrl(u)) {
+                                    v?.evaluateJavascript(BLANK_PAGE_PROBE) { result ->
+                                        if (result?.contains("empty") != true) return@evaluateJavascript
+                                        v.postDelayed({
+                                            if (holder.popupWebView !== v) return@postDelayed
+                                            val cont = BrowserOauthFlow.extractContinueTarget(v.url ?: u)
+                                                ?.takeIf { !BrowserOauthFlow.isAuthOrAccountUrl(it) }
+                                            finishSamsungStyle(cont ?: holder.oauthReturnUrl)
+                                        }, 1000)
+                                    }
+                                }
                             }
                         }
                     }
-                    transport.webView = temp
+
+                    holder.attachOauthPopup(host, popup, onClose = {
+                        finishSamsungStyle(holder.oauthReturnUrl)
+                    })
+                    transport.webView = popup
                     resultMsg.sendToTarget()
                     return true
                 }
@@ -396,6 +470,20 @@ fun BrowserWebView(
                     if (isAuthOrAccountUrl(finishedUrl)) {
                         CookieManager.getInstance().flush()
                     }
+                    // Aynı sekmede Google tamamlandıysa / beyaz sayfa → siteye dön
+                    if (view != null && recoverMainFrameOauth(view, finishedUrl, holder)) {
+                        return
+                    }
+                    if (view != null && isAuthOrAccountUrl(finishedUrl)) {
+                        view.evaluateJavascript(BLANK_PAGE_PROBE) { result ->
+                            if (result?.contains("empty") != true) return@evaluateJavascript
+                            view.postDelayed({
+                                if (view.url?.let { isAuthOrAccountUrl(it) } == true) {
+                                    recoverMainFrameOauth(view, view.url.orEmpty(), holder)
+                                }
+                            }, 1200)
+                        }
+                    }
                     if (viewModel.ui.value.activeTabId != tab) return
                     viewModel.onPageFinished(
                         url = finishedUrl,
@@ -413,6 +501,10 @@ fun BrowserWebView(
                     pageUrl: String?,
                     isReload: Boolean
                 ) {
+                    val u = pageUrl.orEmpty()
+                    if (u.startsWith("http") && !isAuthOrAccountUrl(u)) {
+                        holder.oauthReturnUrl = u
+                    }
                     if (viewModel.ui.value.activeTabId != tab) return
                     viewModel.onNavigationState(
                         canBack = view?.canGoBack() == true,
@@ -584,6 +676,8 @@ private class WebViewChromeBridge {
     var popupHost: FrameLayout? = null
     var popupWebView: WebView? = null
     @Volatile var blockPopups: Boolean = true
+    /** Google SSO öncesi site URL'si — tamamlanamazsa geri dönüş */
+    @Volatile var oauthReturnUrl: String? = null
 
     fun ensurePopupHost(root: FrameLayout): FrameLayout {
         val existing = popupHost
@@ -701,6 +795,21 @@ private class WebViewChromeBridge {
 
 private const val POPUP_HOST_TAG = "makay_oauth_popup_host"
 
+/** Google «İşlem yapılıyor» sonrası boş gövde tespiti */
+private val BLANK_PAGE_PROBE = """
+    (function(){
+      try {
+        var b = document.body;
+        if (!b) return 'empty';
+        var t = (b.innerText || '').replace(/\s+/g, ' ').trim();
+        var n = (b.querySelectorAll('input,button,form').length) | 0;
+        if (n > 0) return 'ok';
+        if (t.length < 24 && (b.innerHTML || '').length < 400) return 'empty';
+        return 'ok';
+      } catch (e) { return 'ok'; }
+    })();
+""".trimIndent()
+
 private fun destroyQuietly(webView: WebView?) {
     if (webView == null) return
     runCatching {
@@ -708,6 +817,58 @@ private fun destroyQuietly(webView: WebView?) {
         (webView.parent as? ViewGroup)?.removeView(webView)
         webView.destroy()
     }
+}
+
+private fun isOauthCompletionPage(url: String): Boolean = BrowserOauthFlow.isCompletionPage(url)
+
+private fun isAuthOrAccountUrl(url: String): Boolean = BrowserOauthFlow.isAuthOrAccountUrl(url)
+
+private fun extractOAuthContinueTarget(url: String): String? = BrowserOauthFlow.extractContinueTarget(url)
+
+/** Ana sekmede SSO beyaz sayfada kaldıysa siteye dön (Samsung: pencere kapanınca asıl sayfa) */
+private fun recoverMainFrameOauth(
+    view: WebView,
+    pageUrl: String,
+    holder: WebViewChromeBridge
+): Boolean {
+    val stuck = BrowserOauthFlow.isCompletionPage(pageUrl) ||
+        (BrowserOauthFlow.isAuthOrAccountUrl(pageUrl) && (
+            "/gsi/" in pageUrl.lowercase() || "oauth2/close" in pageUrl.lowercase()
+            ))
+    if (!stuck) return false
+
+    BrowserOauthFlow.extractContinueTarget(pageUrl)
+        ?.takeIf { !BrowserOauthFlow.isAuthOrAccountUrl(it) }
+        ?.let { cont ->
+            view.post { view.loadUrl(cont) }
+            return true
+        }
+    val ret = holder.oauthReturnUrl?.takeIf {
+        it.startsWith("http") && !BrowserOauthFlow.isAuthOrAccountUrl(it)
+    }
+    view.post {
+        when {
+            navigateBackToNonAuth(view) -> Unit
+            ret != null -> view.loadUrl(ret)
+            view.canGoBack() -> view.goBack()
+        }
+    }
+    return true
+}
+
+private fun navigateBackToNonAuth(view: WebView): Boolean {
+    val list = view.copyBackForwardList() ?: return false
+    val cur = list.currentIndex
+    if (cur <= 0) return false
+    for (i in cur - 1 downTo 0) {
+        val item = list.getItemAtIndex(i) ?: continue
+        val u = item.url ?: continue
+        if (u.startsWith("http") && !BrowserOauthFlow.isAuthOrAccountUrl(u)) {
+            repeat(cur - i) { if (view.canGoBack()) view.goBack() }
+            return true
+        }
+    }
+    return false
 }
 
 private fun allowThirdPartyCookies(viewModel: BrowserViewModel): Boolean =
@@ -738,31 +899,6 @@ private fun chromeLikeUa(defaultUa: String, desktop: Boolean): String {
 
 private fun WebView.applyUa(desktop: Boolean, defaultUa: String) {
     settings.userAgentString = chromeLikeUa(defaultUa, desktop)
-}
-
-/** Google / Apple / Microsoft OAuth ve hesap pencereleri */
-private fun isAuthOrAccountUrl(url: String): Boolean {
-    val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
-    val host = uri.host?.lowercase().orEmpty()
-    if (host.isEmpty()) return false
-    if (host == "accounts.google.com" || host.endsWith(".accounts.google.com")) return true
-    if (host == "account.google.com" || host == "myaccount.google.com") return true
-    if (host.endsWith(".google.com") && (
-            host.startsWith("accounts.") ||
-                host.startsWith("oauth.") ||
-                host.startsWith("gsi.") ||
-                "signin" in host
-            )
-    ) return true
-    if (host == "appleid.apple.com" || host.endsWith(".appleid.apple.com")) return true
-    if (host == "login.microsoftonline.com" || host.endsWith(".login.microsoftonline.com")) return true
-    if (host == "login.live.com" || host == "account.live.com") return true
-    if (host.endsWith("facebook.com") && (
-            "oauth" in url || "dialog" in url || "/login" in url || "facebook.com/v" in url
-            )
-    ) return true
-    val path = uri.path.orEmpty().lowercase()
-    return "oauth" in path || "/o/oauth2" in path || "/gsi/" in path
 }
 
 /**
