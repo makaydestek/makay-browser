@@ -40,7 +40,9 @@ import com.makay.browser.data.SearchEngine
 import com.makay.browser.data.TrackingProtection
 import com.makay.browser.ui.theme.MakayPrimary
 import com.makay.browser.ui.theme.ThemeMode
+import com.makay.browser.ui.tv.tvFocusRing
 import com.makay.browser.util.MakayEcosystemHelper
+import com.makay.browser.util.isLeanbackTv
 
 @Composable
 internal fun SettingsSectionTitle(text: String) {
@@ -73,10 +75,12 @@ internal fun SettingsNavRow(
     subtitle: String? = null,
     onClick: () -> Unit
 ) {
+    val isTv = LocalContext.current.isLeanbackTv()
     Column(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
+            .tvFocusRing(isTv, RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
             .padding(vertical = 12.dp, horizontal = 4.dp)
     ) {

@@ -51,7 +51,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -60,6 +62,8 @@ import androidx.compose.ui.unit.sp
 import com.makay.browser.browser.UrlUtils
 import com.makay.browser.data.db.QuickAccessEntity
 import com.makay.browser.ui.theme.MakayPrimary
+import com.makay.browser.ui.tv.tvFocusRing
+import com.makay.browser.util.isLeanbackTv
 import kotlin.math.abs
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -83,6 +87,9 @@ internal fun QuickAccessHome(
     var adding by remember { mutableStateOf(false) }
     var draftTitle by remember { mutableStateOf("") }
     var draftUrl by remember { mutableStateOf("") }
+    val isTv = LocalContext.current.isLeanbackTv()
+    val keyboard = LocalSoftwareKeyboardController.current
+    var searchArmed by remember { mutableStateOf(false) }
     Column(
         Modifier
             .fillMaxSize()
@@ -99,32 +106,70 @@ internal fun QuickAccessHome(
                     fontSize = 18.sp
                 )
                 Text(
-                    "Adres yazın veya arayın",
+                    if (isTv) "Kumanda ile gezinin · Ara için OK" else "Adres yazın veya arayın",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
         Spacer(Modifier.height(20.dp))
-        OutlinedTextField(
-            value = q,
-            onValueChange = { q = it },
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(28.dp),
-            placeholder = { Text("Adres veya ara (ör. google.com)") },
-            leadingIcon = { Icon(Icons.Default.Language, null, tint = MakayPrimary) },
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-            keyboardActions = KeyboardActions(
-                onGo = { if (q.isNotBlank()) onSearch(q) },
-                onSearch = { if (q.isNotBlank()) onSearch(q) },
-                onDone = { if (q.isNotBlank()) onSearch(q) }
-            ),
-            singleLine = true,
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = MaterialTheme.colorScheme.surface,
-                unfocusedContainerColor = MaterialTheme.colorScheme.surface
+        if (isTv && !searchArmed) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .tvFocusRing(true, RoundedCornerShape(28.dp))
+                    .clickable { searchArmed = true }
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+            ) {
+                Icon(Icons.Default.Search, null, tint = MakayPrimary)
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    "Adres veya ara (OK)",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        } else {
+            OutlinedTextField(
+                value = q,
+                onValueChange = { q = it },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(28.dp),
+                placeholder = { Text("Adres veya ara (ör. google.com)") },
+                leadingIcon = { Icon(Icons.Default.Language, null, tint = MakayPrimary) },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                keyboardActions = KeyboardActions(
+                    onGo = {
+                        if (q.isNotBlank()) onSearch(q)
+                        if (isTv) {
+                            searchArmed = false
+                            keyboard?.hide()
+                        }
+                    },
+                    onSearch = {
+                        if (q.isNotBlank()) onSearch(q)
+                        if (isTv) {
+                            searchArmed = false
+                            keyboard?.hide()
+                        }
+                    },
+                    onDone = {
+                        if (q.isNotBlank()) onSearch(q)
+                        if (isTv) {
+                            searchArmed = false
+                            keyboard?.hide()
+                        }
+                    }
+                ),
+                singleLine = true,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surface,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surface
+                )
             )
-        )
+        }
         Spacer(Modifier.height(16.dp))
         Card(
             shape = RoundedCornerShape(14.dp),

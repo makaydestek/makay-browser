@@ -2,6 +2,7 @@ package com.makay.browser.ui
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
@@ -42,6 +44,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -55,6 +58,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -63,6 +68,8 @@ import androidx.compose.ui.unit.sp
 import com.makay.browser.browser.UrlUtils
 import com.makay.browser.data.db.BookmarkEntity
 import com.makay.browser.ui.theme.MakayPrimary
+import com.makay.browser.ui.tv.tvFocusRing
+import com.makay.browser.util.isLeanbackTv
 
 @Composable
 internal fun FindBar(
@@ -112,6 +119,8 @@ internal fun TopAddressBar(
     adsBlocked: Long,
     trackersBlocked: Long,
     focusRequester: FocusRequester,
+    forceEditToken: Long = 0L,
+    onEditingChange: (Boolean) -> Unit = {},
     onAddress: (String) -> Unit,
     onSubmit: (String) -> Unit,
     onReload: () -> Unit,
@@ -120,7 +129,11 @@ internal fun TopAddressBar(
     onOpenSiteInfo: () -> Unit
 ) {
     // Samsung: ★ 🔒 google.com  ↻ + koruma rozeti
+    val isTv = LocalContext.current.isLeanbackTv()
+    val keyboard = LocalSoftwareKeyboardController.current
     var editing by remember { mutableStateOf(false) }
+    // TV: TextField ancak OK ile «silahlanır»; aksi halde klavye açılmaz
+    var tvArmed by remember { mutableStateOf(false) }
     val displayValue = when {
         editing -> uiAddress
         pageUrl.isBlank() -> uiAddress
@@ -128,6 +141,26 @@ internal fun TopAddressBar(
     }
     val barBg = if (secret) Color(0xFF2C1A3A) else MaterialTheme.colorScheme.surface
     val accent = if (secret) Color(0xFFBF5AF2) else MakayPrimary
+    val showEditor = !isTv || tvArmed
+
+    LaunchedEffect(forceEditToken) {
+        if (forceEditToken != 0L && isTv) {
+            tvArmed = true
+            editing = true
+            onAddress(pageUrl.ifBlank { uiAddress })
+            onEditingChange(true)
+        }
+    }
+
+    LaunchedEffect(tvArmed) {
+        if (isTv && tvArmed) {
+            kotlinx.coroutines.delay(60)
+            runCatching { focusRequester.requestFocus() }
+            keyboard?.show()
+        }
+    }
+
+    LaunchedEffect(editing) { onEditingChange(editing) }
 
     Column(
         Modifier
@@ -148,111 +181,172 @@ internal fun TopAddressBar(
                 .fillMaxWidth()
                 .padding(horizontal = 8.dp, vertical = 6.dp)
         ) {
-            OutlinedTextField(
-                value = displayValue,
-                onValueChange = {
-                    editing = true
-                    onAddress(it)
-                },
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 46.dp)
-                    .focusRequester(focusRequester)
-                    .onFocusChanged { focus ->
-                        if (focus.isFocused) {
-                            if (!editing) {
-                                editing = true
-                                onAddress(pageUrl.ifBlank { uiAddress })
-                            }
-                        } else {
-                            editing = false
+            if (!showEditor) {
+                // TV okuma pill'i — OK ile arama/URL düzenleme
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 46.dp)
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))
+                        .tvFocusRing(enabled = true, shape = RoundedCornerShape(24.dp))
+                        .clickable {
+                            tvArmed = true
+                            editing = true
+                            onAddress(pageUrl.ifBlank { uiAddress })
+                            onEditingChange(true)
                         }
-                    },
-                singleLine = true,
-                shape = RoundedCornerShape(24.dp),
-                placeholder = {
-                    Text(if (secret) "Gizli — ara veya URL" else "Ara veya URL gir")
-                },
-                leadingIcon = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(start = 2.dp)
-                    ) {
-                        IconButton(
-                            onClick = onToggleBookmark,
-                            enabled = pageUrl.isNotBlank(),
-                            modifier = Modifier.size(36.dp)
-                        ) {
-                            Icon(
-                                if (isBookmarked) Icons.Default.Star else Icons.Default.StarBorder,
-                                contentDescription = "Yer imi",
-                                tint = if (isBookmarked) accent else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = onOpenSiteInfo,
-                            modifier = Modifier.size(32.dp)
-                        ) {
-                            Icon(
-                                when {
-                                    secret -> Icons.Default.Shield
-                                    isSecure -> Icons.Default.Lock
-                                    else -> Icons.Default.Search
-                                },
-                                contentDescription = "Site bilgisi",
-                                tint = if (isSecure) MakayPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    Icon(
+                        when {
+                            secret -> Icons.Default.Shield
+                            isSecure -> Icons.Default.Lock
+                            else -> Icons.Default.Search
+                        },
+                        contentDescription = null,
+                        tint = if (isSecure) MakayPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        displayValue.ifBlank {
+                            if (secret) "Gizli — ara veya URL" else "Ara veya URL gir (OK)"
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 10.dp),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        fontWeight = FontWeight.Medium
+                    )
+                    IconButton(onClick = onReload, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Default.Refresh, contentDescription = "Yenile", modifier = Modifier.size(20.dp))
                     }
-                },
-                trailingIcon = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (adsBlocked + trackersBlocked > 0 && !editing) {
-                            IconButton(onClick = onOpenPrivacy, modifier = Modifier.size(36.dp)) {
+                }
+            } else {
+                OutlinedTextField(
+                    value = displayValue,
+                    onValueChange = {
+                        editing = true
+                        onAddress(it)
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 46.dp)
+                        .focusRequester(focusRequester)
+                        .onFocusChanged { focus ->
+                            if (focus.isFocused) {
+                                if (!editing) {
+                                    editing = true
+                                    onAddress(pageUrl.ifBlank { uiAddress })
+                                }
+                            } else {
+                                editing = false
+                                if (isTv) {
+                                    tvArmed = false
+                                    keyboard?.hide()
+                                }
+                            }
+                        },
+                    singleLine = true,
+                    shape = RoundedCornerShape(24.dp),
+                    placeholder = {
+                        Text(if (secret) "Gizli — ara veya URL" else "Ara veya URL gir")
+                    },
+                    leadingIcon = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(start = 2.dp)
+                        ) {
+                            IconButton(
+                                onClick = onToggleBookmark,
+                                enabled = pageUrl.isNotBlank(),
+                                modifier = Modifier.size(36.dp)
+                            ) {
                                 Icon(
-                                    Icons.Default.Shield,
-                                    contentDescription = "Gizlilik: ${adsBlocked + trackersBlocked}",
-                                    tint = MakayPrimary,
-                                    modifier = Modifier.size(18.dp)
+                                    if (isBookmarked) Icons.Default.Star else Icons.Default.StarBorder,
+                                    contentDescription = "Yer imi",
+                                    tint = if (isBookmarked) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = onOpenSiteInfo,
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    when {
+                                        secret -> Icons.Default.Shield
+                                        isSecure -> Icons.Default.Lock
+                                        else -> Icons.Default.Search
+                                    },
+                                    contentDescription = "Site bilgisi",
+                                    tint = if (isSecure) MakayPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
                                 )
                             }
                         }
-                        IconButton(onClick = {
-                            if (editing) onAddress("") else onReload()
-                        }) {
-                            Icon(
-                                if (editing) Icons.Default.Close else Icons.Default.Refresh,
-                                contentDescription = if (editing) "Temizle" else "Yenile",
-                                modifier = Modifier.size(20.dp)
-                            )
+                    },
+                    trailingIcon = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (adsBlocked + trackersBlocked > 0 && !editing) {
+                                IconButton(onClick = onOpenPrivacy, modifier = Modifier.size(36.dp)) {
+                                    Icon(
+                                        Icons.Default.Shield,
+                                        contentDescription = "Gizlilik: ${adsBlocked + trackersBlocked}",
+                                        tint = MakayPrimary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            IconButton(onClick = {
+                                if (editing) onAddress("") else onReload()
+                            }) {
+                                Icon(
+                                    if (editing) Icons.Default.Close else Icons.Default.Refresh,
+                                    contentDescription = if (editing) "Temizle" else "Yenile",
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
-                    }
-                },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                keyboardActions = KeyboardActions(
-                    onGo = {
-                        onSubmit(if (editing) uiAddress else displayValue)
-                        editing = false
                     },
-                    onSearch = {
-                        onSubmit(if (editing) uiAddress else displayValue)
-                        editing = false
-                    },
-                    onDone = {
-                        onSubmit(if (editing) uiAddress else displayValue)
-                        editing = false
-                    }
-                ),
-                textStyle = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                    focusedBorderColor = Color.Transparent,
-                    unfocusedBorderColor = Color.Transparent
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                    keyboardActions = KeyboardActions(
+                        onGo = {
+                            onSubmit(if (editing) uiAddress else displayValue)
+                            editing = false
+                            if (isTv) {
+                                tvArmed = false
+                                keyboard?.hide()
+                            }
+                        },
+                        onSearch = {
+                            onSubmit(if (editing) uiAddress else displayValue)
+                            editing = false
+                            if (isTv) {
+                                tvArmed = false
+                                keyboard?.hide()
+                            }
+                        },
+                        onDone = {
+                            onSubmit(if (editing) uiAddress else displayValue)
+                            editing = false
+                            if (isTv) {
+                                tvArmed = false
+                                keyboard?.hide()
+                            }
+                        }
+                    ),
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                        focusedBorderColor = Color.Transparent,
+                        unfocusedBorderColor = Color.Transparent
+                    )
                 )
-            )
+            }
         }
     }
 }
@@ -264,6 +358,7 @@ internal fun BottomNavBar(
     tabCount: Int,
     canBack: Boolean,
     canForward: Boolean,
+    homeFocusRequester: FocusRequester? = null,
     onBack: () -> Unit,
     onForward: () -> Unit,
     onHome: () -> Unit,
@@ -273,9 +368,11 @@ internal fun BottomNavBar(
     onTabsLong: () -> Unit,
     onMenu: () -> Unit,
     onMenuLong: () -> Unit,
+    onSettings: () -> Unit = onMenuLong,
     onSwipeTabs: (Int) -> Unit
 ) {
-    // Samsung pratik kısayollar: uzun basma + yatay kaydırma ile sekme geçişi
+    // Samsung pratik kısayollar: telefon = uzun basma; TV = tek tık + odak halkası
+    val isTv = LocalContext.current.isLeanbackTv()
     val accent = if (secret) Color(0xFFBF5AF2) else MaterialTheme.colorScheme.onSurface
     val barBg = if (secret) Color(0xFF2C1A3A) else MaterialTheme.colorScheme.surface
     var dragAcc by remember { mutableFloatStateOf(0f) }
@@ -283,75 +380,139 @@ internal fun BottomNavBar(
         Modifier
             .fillMaxWidth()
             .background(barBg)
-            .pointerInput(Unit) {
-                detectHorizontalDragGestures(
-                    onDragEnd = {
-                        when {
-                            dragAcc > 80f -> onSwipeTabs(-1)
-                            dragAcc < -80f -> onSwipeTabs(1)
-                        }
-                        dragAcc = 0f
-                    },
-                    onHorizontalDrag = { _, amount -> dragAcc += amount }
-                )
-            }
+            .then(
+                if (isTv) Modifier else Modifier.pointerInput(Unit) {
+                    detectHorizontalDragGestures(
+                        onDragEnd = {
+                            when {
+                                dragAcc > 80f -> onSwipeTabs(-1)
+                                dragAcc < -80f -> onSwipeTabs(1)
+                            }
+                            dragAcc = 0f
+                        },
+                        onHorizontalDrag = { _, amount -> dragAcc += amount }
+                    )
+                }
+            )
             .padding(horizontal = 4.dp, vertical = 2.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        IconButton(onClick = onBack, enabled = canBack) {
+        IconButton(
+            onClick = onBack,
+            enabled = canBack,
+            modifier = Modifier.tvFocusRing(isTv, RoundedCornerShape(24.dp))
+        ) {
             Icon(
                 Icons.AutoMirrored.Filled.ArrowBack,
                 contentDescription = "Geri",
                 tint = if (canBack) accent else accent.copy(alpha = 0.35f)
             )
         }
-        IconButton(onClick = onForward, enabled = canForward) {
+        IconButton(
+            onClick = onForward,
+            enabled = canForward,
+            modifier = Modifier.tvFocusRing(isTv, RoundedCornerShape(24.dp))
+        ) {
             Icon(
                 Icons.AutoMirrored.Filled.ArrowForward,
                 contentDescription = "İleri",
                 tint = if (canForward) accent else accent.copy(alpha = 0.35f)
             )
         }
-        Box(
-            Modifier
-                .size(48.dp)
-                .combinedClickable(onClick = onHome, onLongClick = onHomeLong),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(Icons.Default.Home, contentDescription = "Ana sayfa (uzun bas: ara)", tint = accent)
-        }
-        IconButton(onClick = onBookmarks) {
-            Icon(Icons.Default.Bookmarks, contentDescription = "Yer imleri", tint = accent)
-        }
-        Box(
-            Modifier
-                .size(48.dp)
-                .combinedClickable(onClick = onTabs, onLongClick = onTabsLong),
-            contentAlignment = Alignment.Center
-        ) {
+        if (isTv) {
+            IconButton(
+                onClick = onHome,
+                modifier = Modifier
+                    .then(if (homeFocusRequester != null) Modifier.focusRequester(homeFocusRequester) else Modifier)
+                    .tvFocusRing(true, RoundedCornerShape(24.dp))
+            ) {
+                Icon(Icons.Default.Home, contentDescription = "Ana sayfa", tint = accent)
+            }
+            IconButton(
+                onClick = onHomeLong,
+                modifier = Modifier.tvFocusRing(true, RoundedCornerShape(24.dp))
+            ) {
+                Icon(Icons.Default.Search, contentDescription = "Ara / adres", tint = accent)
+            }
+        } else {
             Box(
                 Modifier
-                    .size(20.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(accent.copy(alpha = 0.12f)),
+                    .size(48.dp)
+                    .combinedClickable(onClick = onHome, onLongClick = onHomeLong),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    if (tabCount > 99) "99+" else "$tabCount",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = accent
-                )
+                Icon(Icons.Default.Home, contentDescription = "Ana sayfa (uzun bas: ara)", tint = accent)
             }
         }
-        Box(
-            Modifier
-                .size(48.dp)
-                .combinedClickable(onClick = onMenu, onLongClick = onMenuLong),
-            contentAlignment = Alignment.Center
+        IconButton(
+            onClick = onBookmarks,
+            modifier = Modifier.tvFocusRing(isTv, RoundedCornerShape(24.dp))
         ) {
-            Icon(Icons.Default.MoreVert, contentDescription = "Menü (uzun bas: ayarlar)", tint = accent)
+            Icon(Icons.Default.Bookmarks, contentDescription = "Yer imleri", tint = accent)
+        }
+        if (isTv) {
+            IconButton(
+                onClick = onTabs,
+                modifier = Modifier.tvFocusRing(true, RoundedCornerShape(24.dp))
+            ) {
+                Box(
+                    Modifier
+                        .size(20.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(accent.copy(alpha = 0.12f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        if (tabCount > 99) "99+" else "$tabCount",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = accent
+                    )
+                }
+            }
+            IconButton(
+                onClick = onMenu,
+                modifier = Modifier.tvFocusRing(true, RoundedCornerShape(24.dp))
+            ) {
+                Icon(Icons.Default.MoreVert, contentDescription = "Araçlar", tint = accent)
+            }
+            IconButton(
+                onClick = onSettings,
+                modifier = Modifier.tvFocusRing(true, RoundedCornerShape(24.dp))
+            ) {
+                Icon(Icons.Default.Settings, contentDescription = "Ayarlar", tint = accent)
+            }
+        } else {
+            Box(
+                Modifier
+                    .size(48.dp)
+                    .combinedClickable(onClick = onTabs, onLongClick = onTabsLong),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    Modifier
+                        .size(20.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(accent.copy(alpha = 0.12f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        if (tabCount > 99) "99+" else "$tabCount",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = accent
+                    )
+                }
+            }
+            Box(
+                Modifier
+                    .size(48.dp)
+                    .combinedClickable(onClick = onMenu, onLongClick = onMenuLong),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Default.MoreVert, contentDescription = "Menü (uzun bas: ayarlar)", tint = accent)
+            }
         }
     }
 }

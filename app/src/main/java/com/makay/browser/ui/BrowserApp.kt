@@ -113,15 +113,19 @@ import android.view.WindowManager
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -146,8 +150,10 @@ import com.makay.browser.ui.theme.MakayPrimary
 import com.makay.browser.ui.theme.ThemeMode
 import com.makay.browser.update.AppUpdateViewModel
 import com.makay.browser.update.findActivity
+import com.makay.browser.util.isLeanbackTv
+import kotlinx.coroutines.delay
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun BrowserApp(viewModel: BrowserViewModel) {
     val ui by viewModel.ui.collectAsState()
@@ -183,10 +189,16 @@ fun BrowserApp(viewModel: BrowserViewModel) {
     val restoreSessionPref by viewModel.prefs.restoreSession.collectAsState()
     val isBookmarked = bookmarks.any { it.url.equals(tab.url, ignoreCase = true) }
     val omniboxFocus = remember { FocusRequester() }
+    val homeNavFocus = remember { FocusRequester() }
     var historyQuery by remember { mutableStateOf("") }
+    var omniboxEditing by remember { mutableStateOf(false) }
 
     val snackbar = remember { SnackbarHostState() }
     val context = LocalContext.current
+    val isTv = remember(context) { context.isLeanbackTv() }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val imeVisible = WindowInsets.isImeVisible
     val app = context.applicationContext as Application
     val activity = context.findActivity() as? FragmentActivity
     val updateVm: AppUpdateViewModel? = if (activity != null) {
@@ -288,14 +300,26 @@ fun BrowserApp(viewModel: BrowserViewModel) {
         if (ui.sheet == BrowserSheet.Downloads) viewModel.refreshDownloadStatuses()
     }
 
+    LaunchedEffect(Unit) {
+        if (isTv) {
+            delay(120)
+            runCatching { homeNavFocus.requestFocus() }
+        }
+    }
+
     LaunchedEffect(ui.focusOmniboxToken) {
-        if (ui.focusOmniboxToken != 0L) {
+        if (ui.focusOmniboxToken != 0L && !isTv) {
             runCatching { omniboxFocus.requestFocus() }
         }
     }
 
     fun handleBackLikeSamsung() {
         when {
+            imeVisible || omniboxEditing -> {
+                keyboardController?.hide()
+                focusManager.clearFocus(force = true)
+                omniboxEditing = false
+            }
             ui.sheet != BrowserSheet.None -> viewModel.closeSheet()
             ui.findBarVisible -> viewModel.closeFindBar()
             webRef?.canGoBack() == true || tab.canGoBack -> viewModel.navBack()
@@ -325,6 +349,8 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                 adsBlocked = ui.adsBlocked,
                 trackersBlocked = ui.trackersBlocked,
                 focusRequester = omniboxFocus,
+                forceEditToken = if (isTv) ui.focusOmniboxToken else 0L,
+                onEditingChange = { omniboxEditing = it },
                 onAddress = viewModel::updateAddress,
                 onSubmit = viewModel::submitAddress,
                 onReload = viewModel::navReload,
@@ -470,6 +496,7 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                 tabCount = ui.tabs.size,
                 canBack = tab.canGoBack,
                 canForward = tab.canGoForward,
+                homeFocusRequester = homeNavFocus,
                 onBack = viewModel::navBack,
                 onForward = viewModel::navForward,
                 onHome = viewModel::goHome,
@@ -479,6 +506,7 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                 onTabsLong = { viewModel.newHomeTab() },
                 onMenu = { viewModel.openSheet(BrowserSheet.Menu) },
                 onMenuLong = { viewModel.openSheet(BrowserSheet.Settings) },
+                onSettings = { viewModel.openSheet(BrowserSheet.Settings) },
                 onSwipeTabs = viewModel::selectAdjacentTab
             )
         }

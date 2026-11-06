@@ -28,8 +28,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -37,6 +39,8 @@ import androidx.compose.ui.unit.sp
 import com.makay.browser.browser.BrowserViewModel
 import com.makay.browser.data.db.HistoryEntity
 import com.makay.browser.ui.theme.MakayPrimary
+import com.makay.browser.ui.tv.tvFocusRing
+import com.makay.browser.util.isLeanbackTv
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -60,6 +64,8 @@ internal fun HistoryBrowserSheet(
 ) {
     var filter by remember { mutableStateOf(HistoryFilter.ALL) }
     var path by remember { mutableStateOf<HistoryPath>(HistoryPath.Root) }
+    val isTv = LocalContext.current.isLeanbackTv()
+    var searchArmed by remember { mutableStateOf(false) }
 
     val filtered = remember(history, filter, historyQuery) {
         val now = System.currentTimeMillis()
@@ -172,14 +178,27 @@ internal fun HistoryBrowserSheet(
             )
         }
 
-        OutlinedTextField(
-            value = historyQuery,
-            onValueChange = onQueryChange,
-            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-            singleLine = true,
-            placeholder = { Text("Geçmişte ara") },
-            leadingIcon = { Icon(Icons.Default.Search, null) }
-        )
+        if (isTv && !searchArmed && historyQuery.isBlank()) {
+            TextButton(
+                onClick = { searchArmed = true },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .tvFocusRing(true, RoundedCornerShape(12.dp))
+            ) {
+                Icon(Icons.Default.Search, contentDescription = null)
+                Spacer(Modifier.padding(horizontal = 6.dp))
+                Text("Geçmişte ara (OK)")
+            }
+        } else {
+            OutlinedTextField(
+                value = historyQuery,
+                onValueChange = onQueryChange,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                singleLine = true,
+                placeholder = { Text("Geçmişte ara") },
+                leadingIcon = { Icon(Icons.Default.Search, null) }
+            )
+        }
 
         if (filtered.isEmpty()) {
             Text(
@@ -277,11 +296,13 @@ internal fun HistoryBrowserSheet(
 
 @Composable
 private fun FolderRow(title: String, subtitle: String, onClick: () -> Unit) {
+    val isTv = LocalContext.current.isLeanbackTv()
     Row(
         Modifier
             .fillMaxWidth()
+            .tvFocusRing(isTv, RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
-            .padding(vertical = 12.dp),
+            .padding(vertical = 12.dp, horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(Icons.Default.Folder, contentDescription = null, tint = MakayPrimary)
@@ -296,14 +317,16 @@ private fun FolderRow(title: String, subtitle: String, onClick: () -> Unit) {
 
 @Composable
 private fun HistorySiteRow(item: HistoryEntity, onClick: () -> Unit) {
+    val isTv = LocalContext.current.isLeanbackTv()
     val timeFmt = remember {
         SimpleDateFormat("HH:mm", Locale.getDefault())
     }
     Column(
         Modifier
             .fillMaxWidth()
+            .tvFocusRing(isTv, RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
-            .padding(vertical = 10.dp)
+            .padding(vertical = 10.dp, horizontal = 4.dp)
     ) {
         Text(
             item.title.ifBlank { item.url },

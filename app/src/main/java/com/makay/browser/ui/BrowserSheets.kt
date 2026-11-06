@@ -66,6 +66,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,6 +78,8 @@ import com.makay.browser.browser.BrowserViewModel
 import com.makay.browser.browser.UrlUtils
 import com.makay.browser.data.db.BookmarkEntity
 import com.makay.browser.ui.theme.MakayPrimary
+import com.makay.browser.ui.tv.tvFocusRing
+import com.makay.browser.util.isLeanbackTv
 
 @Composable
 internal fun TabsSheet(
@@ -182,6 +185,7 @@ internal fun MenuSheet(
     onCustomize: () -> Unit,
     onAction: (String) -> Unit
 ) {
+    val isTv = LocalContext.current.isLeanbackTv()
     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
         Row(
             Modifier.fillMaxWidth(),
@@ -189,22 +193,40 @@ internal fun MenuSheet(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text("Araçlar", fontWeight = FontWeight.Bold, fontSize = 20.sp)
-            TextButton(onClick = onCustomize) { Text("Düzenle") }
+            TextButton(
+                onClick = onCustomize,
+                modifier = Modifier.tvFocusRing(isTv)
+            ) { Text("Düzenle") }
+        }
+        if (isTv) {
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = { onAction("settings") },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .tvFocusRing(true, RoundedCornerShape(14.dp))
+            ) {
+                Icon(Icons.Default.Settings, contentDescription = null)
+                Spacer(Modifier.size(8.dp))
+                Text("Ayarlar", style = MaterialTheme.typography.titleMedium)
+            }
         }
         Spacer(Modifier.height(12.dp))
         if (tools.isEmpty()) {
             Text("Görünen araç yok. Düzenle ile ekleyin.")
         }
         LazyVerticalGrid(
-            columns = GridCells.Fixed(4),
+            columns = GridCells.Fixed(if (isTv) 3 else 4),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp)
+            modifier = Modifier.fillMaxWidth().heightIn(max = if (isTv) 420.dp else 360.dp)
         ) {
             items(tools, key = { it.id }) { tool ->
                 Column(
                     Modifier
                         .clip(RoundedCornerShape(14.dp))
+                        .tvFocusRing(isTv, RoundedCornerShape(14.dp))
                         .clickable { onAction(tool.id) }
                         .padding(horizontal = 4.dp, vertical = 8.dp)
                         .fillMaxWidth(),
@@ -212,7 +234,7 @@ internal fun MenuSheet(
                 ) {
                     Box(
                         Modifier
-                            .size(48.dp)
+                            .size(if (isTv) 56.dp else 48.dp)
                             .clip(RoundedCornerShape(14.dp))
                             .background(MaterialTheme.colorScheme.surfaceVariant),
                         contentAlignment = Alignment.Center
@@ -223,7 +245,7 @@ internal fun MenuSheet(
                     // Sabit iki satır yüksekliği — uzun etiketler grid ritmini bozmasın
                     Text(
                         tool.label,
-                        fontSize = 11.sp,
+                        fontSize = if (isTv) 12.sp else 11.sp,
                         maxLines = 2,
                         minLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -236,7 +258,7 @@ internal fun MenuSheet(
         }
         Spacer(Modifier.height(8.dp))
         Text(
-            "Diğer seçenekler Ayarlar içinde",
+            if (isTv) "Kumanda: yön tuşları ile gezin · OK ile seç" else "Diğer seçenekler Ayarlar içinde",
             fontSize = 12.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -257,11 +279,13 @@ internal fun ListSheet(title: String, rows: List<Pair<String, String>>, onClick:
 
 @Composable
 internal fun ListRow(title: String, subtitle: String, onClick: () -> Unit) {
+    val isTv = LocalContext.current.isLeanbackTv()
     Column(
         Modifier
             .fillMaxWidth()
+            .tvFocusRing(isTv, RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
-            .padding(vertical = 10.dp)
+            .padding(vertical = 10.dp, horizontal = 4.dp)
     ) {
         Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
         Text(subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -271,8 +295,13 @@ internal fun ListRow(title: String, subtitle: String, onClick: () -> Unit) {
 
 @Composable
 internal fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    val isTv = LocalContext.current.isLeanbackTv()
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 6.dp),
+        Modifier
+            .fillMaxWidth()
+            .tvFocusRing(isTv, RoundedCornerShape(10.dp))
+            .clickable { onChange(!checked) }
+            .padding(vertical = 10.dp, horizontal = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {

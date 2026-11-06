@@ -45,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -54,6 +55,8 @@ import com.makay.browser.browser.BrowserViewModel
 import com.makay.browser.browser.UrlUtils
 import com.makay.browser.data.db.BookmarkEntity
 import com.makay.browser.ui.theme.MakayPrimary
+import com.makay.browser.ui.tv.tvFocusRing
+import com.makay.browser.util.isLeanbackTv
 
 private val ROOT_FOLDER_ALIASES = setOf(
     "", "genel", "bookmarks", "yer imleri", "favorites", "favoriler",
@@ -351,9 +354,11 @@ private fun BookmarkLinkRow(
     onLongPress: () -> Unit,
     onToggle: () -> Unit
 ) {
+    val isTv = LocalContext.current.isLeanbackTv()
     Row(
         Modifier
             .fillMaxWidth()
+            .tvFocusRing(isTv, RoundedCornerShape(10.dp))
             .combinedClickable(
                 onClick = { if (selectionMode) onToggle() else onOpen() },
                 onLongClick = onLongPress
@@ -418,9 +423,11 @@ private fun FolderRow(
     selectionMode: Boolean,
     onOpen: () -> Unit
 ) {
+    val isTv = LocalContext.current.isLeanbackTv()
     Row(
         Modifier
             .fillMaxWidth()
+            .tvFocusRing(isTv, RoundedCornerShape(10.dp))
             .clickable(enabled = !selectionMode, onClick = onOpen)
             .padding(horizontal = 8.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically

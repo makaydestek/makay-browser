@@ -2,6 +2,7 @@ package com.makay.browser
 
 import android.content.Intent
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -19,6 +20,7 @@ import com.makay.browser.data.ThemeRepository
 import com.makay.browser.ui.AppWithSplash
 import com.makay.browser.ui.theme.MakayBrowserTheme
 import com.makay.browser.update.AppUpdateRepository
+import com.makay.browser.util.isLeanbackTv
 import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : FragmentActivity() {
@@ -37,6 +39,13 @@ class MainActivity : FragmentActivity() {
         splashScreen.setKeepOnScreenCondition { keepSystemSplash.get() }
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // TV: açılışta soft keyboard otomatik gelmesin; yalnızca adres arama odaklı açılsın
+        if (isLeanbackTv()) {
+            window.setSoftInputMode(
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN or
+                    WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN
+            )
+        }
         themeRepository = ThemeRepository.getInstance(this)
         consumeUpdateIntent(intent)
         handleBrowseIntent(intent)
