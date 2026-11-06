@@ -377,9 +377,23 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     fun cancelDownload(item: com.makay.browser.data.db.DownloadEntity) {
         viewModelScope.launch(Dispatchers.IO) {
-            downloadHelper.parseSystemId(item.status)?.let { downloadHelper.cancel(it) }
+            downloadHelper.deleteFromDevice(item)
             db.downloads().delete(item)
-            snack("İndirme iptal edildi")
+            snack("İndirme iptal edildi ve cihazdan silindi")
+        }
+    }
+
+    fun deleteDownloadsFromDevice(items: List<com.makay.browser.data.db.DownloadEntity>) {
+        if (items.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            items.forEach { item ->
+                downloadHelper.deleteFromDevice(item)
+                db.downloads().delete(item)
+            }
+            snack(
+                if (items.size == 1) "Dosya listeden ve cihazdan silindi"
+                else "${items.size} dosya listeden ve cihazdan silindi"
+            )
         }
     }
 
@@ -1174,6 +1188,57 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun deleteHistoryYear(year: Int) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val (from, to) = yearRangeMs(year)
+            db.history().deleteRange(from, to)
+            snack("$year yılı geçmişi silindi")
+        }
+    }
+
+    fun deleteHistoryMonth(year: Int, month: Int) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val (from, to) = monthRangeMs(year, month)
+            db.history().deleteRange(from, to)
+            snack("Ay geçmişi silindi")
+        }
+    }
+
+    fun deleteHistoryDay(year: Int, month: Int, day: Int) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val (from, to) = dayRangeMs(year, month, day)
+            db.history().deleteRange(from, to)
+            snack("Gün geçmişi silindi")
+        }
+    }
+
+    private fun yearRangeMs(year: Int): Pair<Long, Long> {
+        val c = java.util.Calendar.getInstance()
+        c.clear()
+        c.set(year, 0, 1, 0, 0, 0)
+        val from = c.timeInMillis
+        c.set(year + 1, 0, 1, 0, 0, 0)
+        return from to (c.timeInMillis - 1)
+    }
+
+    private fun monthRangeMs(year: Int, month: Int): Pair<Long, Long> {
+        val c = java.util.Calendar.getInstance()
+        c.clear()
+        c.set(year, month, 1, 0, 0, 0)
+        val from = c.timeInMillis
+        c.add(java.util.Calendar.MONTH, 1)
+        return from to (c.timeInMillis - 1)
+    }
+
+    private fun dayRangeMs(year: Int, month: Int, day: Int): Pair<Long, Long> {
+        val c = java.util.Calendar.getInstance()
+        c.clear()
+        c.set(year, month, day, 0, 0, 0)
+        val from = c.timeInMillis
+        c.add(java.util.Calendar.DAY_OF_MONTH, 1)
+        return from to (c.timeInMillis - 1)
+    }
+
     fun openHistoryItem(item: HistoryEntity) = loadUrl(item.url)
     fun openBookmark(item: BookmarkEntity) = loadUrl(item.url)
     fun openQuickAccess(item: QuickAccessEntity) = loadUrl(item.url)
@@ -1489,6 +1554,9 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         val delayMs = prefs.videoAutoplayDelaySec.value.coerceIn(0, 5) * 1000
         val scripts = buildString {
             append(VideoLazyPlayScript.enable(delayMs))
+            if (prefs.trackingProtection.value != TrackingProtection.OFF) {
+                append(AdHideScript.ENABLE)
+            }
             if (prefs.videoAssistant.value) append(VideoAssistantScript.ENABLE)
             if (prefs.forceDark.value || extensions().any { it.id == "dark" && it.enabled }) {
                 append(ForceDarkScript.ENABLE)

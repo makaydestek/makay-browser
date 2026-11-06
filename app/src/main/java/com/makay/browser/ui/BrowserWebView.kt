@@ -538,7 +538,12 @@ fun BrowserWebView(
                     viewModel.onSiteCertificate(view?.certificate.toSiteInfo())
                     val capture = viewModel.acceptsPasswordBridge()
                     val delayMs = viewModel.prefs.videoAutoplayDelaySec.value.coerceIn(0, 5) * 1000
-                    view?.evaluateJavascript(PageBridgeScript.watchers(capture, delayMs), null)
+                    val adHide = viewModel.prefs.trackingProtection.value !=
+                        com.makay.browser.data.TrackingProtection.OFF
+                    view?.evaluateJavascript(
+                        PageBridgeScript.watchers(capture, delayMs, adHide),
+                        null
+                    )
                 }
 
                 override fun doUpdateVisitedHistory(

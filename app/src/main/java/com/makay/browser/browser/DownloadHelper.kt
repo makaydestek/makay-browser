@@ -49,6 +49,28 @@ class DownloadHelper(private val context: Context) {
         dm.remove(systemDownloadId)
     }
 
+    /** DownloadManager kaydı + public Downloads klasöründeki dosyayı siler. */
+    fun deleteFromDevice(item: DownloadEntity) {
+        parseSystemId(item.status)?.let { sid ->
+            runCatching { dm.remove(sid) }
+        }
+        val name = item.fileName.trim()
+        if (name.isNotEmpty()) {
+            val publicFile = java.io.File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                name
+            )
+            runCatching { if (publicFile.exists()) publicFile.delete() }
+        }
+        val local = item.localPath.trim()
+        if (local.isNotEmpty() && !local.startsWith("Downloads/", ignoreCase = true)) {
+            runCatching {
+                val f = java.io.File(local)
+                if (f.exists()) f.delete()
+            }
+        }
+    }
+
     fun openDownload(systemDownloadId: Long): Uri? =
         runCatching { dm.getUriForDownloadedFile(systemDownloadId) }.getOrNull()
 

@@ -206,7 +206,8 @@ internal fun MenuSheet(
                     Modifier
                         .clip(RoundedCornerShape(14.dp))
                         .clickable { onAction(tool.id) }
-                        .padding(8.dp),
+                        .padding(horizontal = 4.dp, vertical = 8.dp)
+                        .fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Box(
@@ -219,7 +220,17 @@ internal fun MenuSheet(
                         Icon(tool.icon, contentDescription = tool.label, tint = MakayPrimary)
                     }
                     Spacer(Modifier.height(6.dp))
-                    Text(tool.label, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    // Sabit iki satır yüksekliği — uzun etiketler grid ritmini bozmasın
+                    Text(
+                        tool.label,
+                        fontSize = 11.sp,
+                        maxLines = 2,
+                        minLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        lineHeight = 13.sp,
+                        modifier = Modifier.fillMaxWidth().height(28.dp)
+                    )
                 }
             }
         }
@@ -346,8 +357,8 @@ internal val MenuCatalog = listOf(
     MenuTool("bookmark", "Yer imi ekle", Icons.Default.Add),
     MenuTool("share", "Paylaş", Icons.Default.Share),
     MenuTool("copy", "Kopyala", Icons.Default.ContentCopy),
-    MenuTool("quick", "Hızlı erişim+", Icons.Default.Star),
-    MenuTool("desktop", "Masaüstü site", Icons.Default.Computer),
+    MenuTool("quick", "Hızlı erişim", Icons.Default.Star),
+    MenuTool("desktop", "Masaüstü", Icons.Default.Computer),
     MenuTool("reader", "Okuyucu", Icons.AutoMirrored.Filled.MenuBook),
     MenuTool("find", "Sayfada ara", Icons.Default.Search),
     MenuTool("translate", "Çevir", Icons.Default.Translate),

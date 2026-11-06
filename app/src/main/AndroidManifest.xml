@@ -52,6 +52,13 @@
         <package android:name="com.uc.browser.en" />
         <package android:name="mark.via.gp" />
         <package android:name="com.android.browser" />
+        <!-- Makay ekosistemi -->
+        <package android:name="com.makay.cleaner" />
+        <package android:name="com.makay.wallpaper" />
+        <package android:name="com.makay.filemanager" />
+        <package android:name="com.makay.videoplayer" />
+        <package android:name="com.makay.launcher" />
+        <package android:name="com.makay.remote" />
         <!-- Yer imi ContentProvider görünürlüğü -->
         <provider android:authorities="com.android.chrome.browser" />
         <provider android:authorities="com.sec.android.app.sbrowser.browser" />

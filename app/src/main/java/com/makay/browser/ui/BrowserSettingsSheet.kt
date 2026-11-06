@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -29,6 +31,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -37,6 +40,7 @@ import com.makay.browser.data.SearchEngine
 import com.makay.browser.data.TrackingProtection
 import com.makay.browser.ui.theme.MakayPrimary
 import com.makay.browser.ui.theme.ThemeMode
+import com.makay.browser.util.MakayEcosystemHelper
 
 @Composable
 internal fun SettingsSectionTitle(text: String) {
@@ -45,8 +49,22 @@ internal fun SettingsSectionTitle(text: String) {
         fontWeight = FontWeight.SemiBold,
         fontSize = 13.sp,
         color = MakayPrimary,
-        modifier = Modifier.padding(top = 16.dp, bottom = 6.dp)
+        modifier = Modifier.padding(top = 16.dp, bottom = 8.dp)
     )
+}
+
+@Composable
+private fun SettingsGroupCard(content: @Composable ColumnScope.() -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    ) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), content = content)
+    }
 }
 
 @Composable
@@ -155,7 +173,9 @@ internal fun SettingsSheet(
         )
     }
 
-    // Samsung Internet tarzı: bölümlü liste
+    val context = LocalContext.current
+    val makayApps = remember { MakayEcosystemHelper.installedApps(context) }
+
     LazyColumn(
         Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(0.dp)
@@ -166,151 +186,136 @@ internal fun SettingsSheet(
 
         item { SettingsSectionTitle("Ana sayfa") }
         item {
-            SettingsNavRow(
-                "Ana sayfa adresi",
-                homePage
-            ) { showHomeEditor = true }
+            SettingsGroupCard {
+                SettingsNavRow("Ana sayfa adresi", homePage) { showHomeEditor = true }
+                SettingsNavRow(
+                    "Ana sayfaya git",
+                    "Ev (⌂) düğmesi de aynı adresi açar"
+                ) { onGoHome() }
+                SwitchRow("Hızlı erişim ana sayfası", quickAccessHome, onQuickAccessHome)
+                Text(
+                    if (quickAccessHome) {
+                        "Ev düğmesi boş hızlı erişim ızgarasını açar. Kayıtlı adres durur; anahtarı kapatınca yeniden yüklenir."
+                    } else {
+                        "Ev düğmesi kayıtlı adresi açar. Uygulama kapanınca sekmeler temizlenir."
+                    },
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 8.dp)
+                )
+                SwitchRow("Yer imi çubuğu", bookmarkBar, onBookmarkBar)
+            }
         }
-        item {
-            SettingsNavRow(
-                "Ana sayfaya git",
-                "Ev (⌂) düğmesi de aynı adresi açar"
-            ) { onGoHome() }
-        }
-        item {
-            SwitchRow("Hızlı erişim ana sayfası", quickAccessHome, onQuickAccessHome)
-        }
-        item {
-            Text(
-                if (quickAccessHome) {
-                    "Ev düğmesi boş hızlı erişim ızgarasını açar. Kayıtlı adres durur; anahtarı kapatınca yeniden yüklenir."
-                } else {
-                    "Ev düğmesi kayıtlı adresi açar. Uygulama kapanınca sekmeler temizlenir."
-                },
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(vertical = 8.dp)
-            )
-        }
-        item { SwitchRow("Yer imi çubuğu", bookmarkBar, onBookmarkBar) }
 
         item { SettingsSectionTitle("Temel") }
         item {
-            SettingsNavRow(
-                "Arama motoru",
-                searchEngine.label
-            ) {
-                val next = SearchEngine.entries.let { e ->
-                    e[(e.indexOf(searchEngine) + 1) % e.size]
+            SettingsGroupCard {
+                SettingsNavRow("Arama motoru", searchEngine.label) {
+                    val next = SearchEngine.entries.let { e ->
+                        e[(e.indexOf(searchEngine) + 1) % e.size]
+                    }
+                    onEngine(next)
                 }
-                onEngine(next)
+                SettingsNavRow(
+                    "Tema",
+                    when (themeMode) {
+                        ThemeMode.SYSTEM -> "Sistem"
+                        ThemeMode.LIGHT -> "Açık"
+                        ThemeMode.DARK -> "Koyu"
+                    }
+                ) {
+                    val next = ThemeMode.entries.let { e ->
+                        e[(e.indexOf(themeMode) + 1) % e.size]
+                    }
+                    onTheme(next)
+                }
+                SettingsNavRow(
+                    "Varsayılan tarayıcı",
+                    if (isDefaultBrowser) "Makay Browser" else "Ayarla"
+                ) { onSetDefaultBrowser() }
             }
-        }
-        item {
-            SettingsNavRow(
-                "Tema",
-                when (themeMode) {
-                    ThemeMode.SYSTEM -> "Sistem"
-                    ThemeMode.LIGHT -> "Açık"
-                    ThemeMode.DARK -> "Koyu"
-                }
-            ) {
-                val next = ThemeMode.entries.let { e ->
-                    e[(e.indexOf(themeMode) + 1) % e.size]
-                }
-                onTheme(next)
-            }
-        }
-        item {
-            SettingsNavRow(
-                "Varsayılan tarayıcı",
-                if (isDefaultBrowser) "Makay Browser" else "Ayarla"
-            ) { onSetDefaultBrowser() }
         }
 
         item { SettingsSectionTitle("Gizlilik ve güvenlik") }
         item {
-            Text("Akıllı izleme engelleme", fontWeight = FontWeight.Medium)
-            TrackingLevelPicker(trackingProtection, onTracking)
-        }
-        item { SwitchRow("Korumalı tarama", safeBrowsing, onSafe) }
-        item { SwitchRow("Açılır pencereleri engelle", blockPopups, onBlockPopups) }
-        item { SettingsNavRow("Gizlilik panosu", "Engellenenler") { onOpenPrivacy() } }
-        item { SettingsNavRow("Tarama verilerini temizle") { onClearData() } }
-        item { SettingsNavRow("Şifreler", "Yalnızca bu cihaz · otomatik öner") { onOpenPasswords() } }
-        item { SettingsNavRow("Gizli mod PIN") { onSetSecretPin() } }
-        item {
-            SettingsNavRow(
-                "WireGuard VPN",
-                if (vpnEnabled) "Açık" else "Kapalı / yapılandır"
-            ) { onOpenVpn() }
+            SettingsGroupCard {
+                Text(
+                    "Akıllı izleme engelleme",
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(top = 8.dp)
+                )
+                TrackingLevelPicker(trackingProtection, onTracking)
+                SwitchRow("Korumalı tarama", safeBrowsing, onSafe)
+                SwitchRow("Açılır pencereleri engelle", blockPopups, onBlockPopups)
+                SettingsNavRow("Gizlilik panosu", "Engellenenler") { onOpenPrivacy() }
+                SettingsNavRow("Tarama verilerini temizle") { onClearData() }
+                SettingsNavRow("Şifreler", "Yalnızca bu cihaz · otomatik öner") { onOpenPasswords() }
+                SettingsNavRow("Gizli mod PIN") { onSetSecretPin() }
+                SettingsNavRow(
+                    "WireGuard VPN",
+                    if (vpnEnabled) "Açık" else "Kapalı / yapılandır"
+                ) { onOpenVpn() }
+            }
         }
 
         item { SettingsSectionTitle("Kullanışlı özellikler") }
-        item { SettingsNavRow("Araçları düzenle", "Sıra ve görünürlük") { onEditMenu() } }
         item {
-            Column(Modifier.padding(vertical = 8.dp)) {
-                Text("Metin boyutu %$textZoom", fontWeight = FontWeight.Medium)
-                Slider(
-                    value = textZoom.toFloat(),
-                    onValueChange = { onTextZoom(it.toInt()) },
-                    valueRange = 50f..200f,
-                    steps = 14
-                )
-            }
-        }
-        item {
-            SwitchRow(
-                "Video asistanı",
-                videoAssist,
-                onVideo
-            )
-        }
-        item {
-            Text(
-                "Açıkken yalnızca sayfada video varsa ▶ düğmesi görünür.",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 8.dp)
-            )
-        }
-        item {
-            Column(Modifier.padding(vertical = 8.dp)) {
+            SettingsGroupCard {
+                SettingsNavRow("Araçları düzenle", "Sıra ve görünürlük") { onEditMenu() }
+                Column(Modifier.padding(vertical = 8.dp)) {
+                    Text("Metin boyutu %$textZoom", fontWeight = FontWeight.Medium)
+                    Slider(
+                        value = textZoom.toFloat(),
+                        onValueChange = { onTextZoom(it.toInt()) },
+                        valueRange = 50f..200f,
+                        steps = 14
+                    )
+                }
+                SwitchRow("Video asistanı", videoAssist, onVideo)
                 Text(
-                    if (videoAutoplayDelaySec == 0) {
-                        "Video otomatik oynatma: Kapalı (yalnızca dokununca)"
-                    } else {
-                        "Video otomatik oynatma: ${videoAutoplayDelaySec} sn sonra"
-                    },
-                    fontWeight = FontWeight.Medium
-                )
-                Text(
-                    "Kaydırırken videolar hemen oynamaz; üzerinde bu kadar bekleyince başlar.",
+                    "Açıkken yalnızca sayfada video varsa ▶ düğmesi görünür.",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp, bottom = 4.dp)
+                    modifier = Modifier.padding(bottom = 8.dp)
                 )
-                Slider(
-                    value = videoAutoplayDelaySec.toFloat(),
-                    onValueChange = { onVideoAutoplayDelay(it.toInt()) },
-                    valueRange = 0f..5f,
-                    steps = 4
-                )
+                Column(Modifier.padding(vertical = 8.dp)) {
+                    Text(
+                        if (videoAutoplayDelaySec == 0) {
+                            "Video otomatik oynatma: Kapalı (yalnızca dokununca)"
+                        } else {
+                            "Video otomatik oynatma: ${videoAutoplayDelaySec} sn sonra"
+                        },
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        "Kaydırırken videolar hemen oynamaz; üzerinde bu kadar bekleyince başlar.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp, bottom = 4.dp)
+                    )
+                    Slider(
+                        value = videoAutoplayDelaySec.toFloat(),
+                        onValueChange = { onVideoAutoplayDelay(it.toInt()) },
+                        valueRange = 0f..5f,
+                        steps = 4
+                    )
+                }
+                SwitchRow("Koyu tema zorla", forceDark, onDark)
+                SwitchRow("Veri tasarrufu", dataSaver, onData)
+                SettingsNavRow("QR kod tara") { onScanQr() }
+                SettingsNavRow("Eklentiler") { onOpenExt() }
             }
         }
-        item { SwitchRow("Koyu tema zorla", forceDark, onDark) }
-        item { SwitchRow("Veri tasarrufu", dataSaver, onData) }
-        item { SettingsNavRow("QR kod tara") { onScanQr() } }
-        item { SettingsNavRow("Eklentiler") { onOpenExt() } }
 
-        item { SettingsSectionTitle("Laboratuvar / hesap") }
+        item { SettingsSectionTitle("Hesap ve güncelleme") }
         item {
-            SettingsNavRow(
-                "Makay hesap",
-                accountEmail.ifBlank { "Beklemede — yerel yedek" }
-            ) { onOpenAccount() }
+            SettingsGroupCard {
+                SettingsNavRow(
+                    "Makay hesap",
+                    accountEmail.ifBlank { "Beklemede — yerel yedek" }
+                ) { onOpenAccount() }
+            }
         }
-
         item {
             Button(
                 onClick = onCheckUpdate,
@@ -318,13 +323,13 @@ internal fun SettingsSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(56.dp)
-                    .padding(top = 8.dp)
+                    .padding(top = 12.dp)
             ) {
                 Text(
                     when {
                         updateChecking -> "Kontrol ediliyor…"
                         updateDownloading -> "İndiriliyor…"
-                        else -> "🔄 Güncelleme kontrol et"
+                        else -> "Güncelleme kontrol et"
                     },
                     style = MaterialTheme.typography.titleMedium
                 )
@@ -336,22 +341,55 @@ internal fun SettingsSheet(
                     updateMessage,
                     fontSize = 12.sp,
                     color = if (updateError) MaterialTheme.colorScheme.error
-                    else MaterialTheme.colorScheme.onSurfaceVariant
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 6.dp)
                 )
             }
         }
+
+        if (makayApps.isNotEmpty()) {
+            item { SettingsSectionTitle("Makay uygulamaları") }
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                ) {
+                    Column(
+                        Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            "Bu cihazda yüklü Makay uygulamaları:",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        makayApps.forEach { app ->
+                            TextButton(
+                                onClick = {
+                                    MakayEcosystemHelper.openApp(context, app.packageName)
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text(app.label) }
+                        }
+                    }
+                }
+            }
+        }
+
         item {
             Text(
                 "ℹ️ Hakkında",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(top = 8.dp, bottom = 8.dp)
+                modifier = Modifier.padding(top = 16.dp, bottom = 8.dp)
             )
         }
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp)
+                shape = RoundedCornerShape(12.dp),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
             ) {
                 Column(Modifier.padding(16.dp)) {
                     Text(
@@ -390,9 +428,13 @@ internal fun SettingsSheet(
                 }
             }
         }
-        item { SettingsNavRow("Gizlilik politikası") { onOpenPrivacyPolicy() } }
-        item { SettingsNavRow("GitHub Releases") { onOpenReleases() } }
-        item { SettingsNavRow("Kaynak depo", BuildConfig.UPDATE_GITHUB_URL) { onOpenGithub() } }
+        item {
+            SettingsGroupCard {
+                SettingsNavRow("Gizlilik politikası") { onOpenPrivacyPolicy() }
+                SettingsNavRow("GitHub Releases") { onOpenReleases() }
+                SettingsNavRow("Kaynak depo", BuildConfig.UPDATE_GITHUB_URL) { onOpenGithub() }
+            }
+        }
         item { Spacer(Modifier.height(28.dp)) }
     }
 }

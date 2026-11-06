@@ -84,9 +84,14 @@ object PageBridgeScript {
      * Kaydırma dinleyicisi YOK — Samsung gibi kaydırma WebView compositor'da kalsın.
      * FAB için native [WebView.setOnScrollChangeListener] kullanılır (JS köprüsü yok).
      */
-    fun watchers(captureLogin: Boolean, videoAutoplayDelayMs: Int = 1500): String = buildString {
+    fun watchers(
+        captureLogin: Boolean,
+        videoAutoplayDelayMs: Int = 1500,
+        adHide: Boolean = true
+    ): String = buildString {
         append(ssoAssist())
         append(VideoLazyPlayScript.enable(videoAutoplayDelayMs))
+        if (adHide) append(AdHideScript.ENABLE)
         if (captureLogin) {
             append("(function(){ if (window.__makayWatch) return; window.__makayWatch = true;")
             append(LOGIN)

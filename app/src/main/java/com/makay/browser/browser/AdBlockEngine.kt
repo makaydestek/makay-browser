@@ -37,15 +37,27 @@ class AdBlockEngine(context: Context) {
         val host = runCatching { Uri.parse(url).host?.lowercase() }.getOrNull() ?: return false
         // Google / Apple oturum açma uçları asla engellenmez
         if (isAuthHost(host)) return false
+        // Sponsor / VAST / IMA video reklam yolları (tüm seviyelerde Temel+)
+        if (isVideoAdRequest(url, host)) {
+            adsBlocked++
+            return true
+        }
         val hit = when (level) {
             TrackingProtection.OFF -> false
-            TrackingProtection.BASIC -> matches(host, AD_CORE)
-            TrackingProtection.BALANCED -> matches(host, blockedHosts)
-            TrackingProtection.STRICT -> matches(host, blockedHosts) || matches(host, STRICT_EXTRA)
+            TrackingProtection.BASIC -> matches(host, AD_CORE) || matches(host, VIDEO_AD_HOSTS)
+            TrackingProtection.BALANCED -> matches(host, blockedHosts) || matches(host, VIDEO_AD_HOSTS)
+            TrackingProtection.STRICT ->
+                matches(host, blockedHosts) || matches(host, VIDEO_AD_HOSTS) || matches(host, STRICT_EXTRA)
         }
         if (!hit) return false
         if (matches(host, ANALYTICS) || matches(host, STRICT_EXTRA)) trackersBlocked++ else adsBlocked++
         return true
+    }
+
+    private fun isVideoAdRequest(url: String, host: String): Boolean {
+        if (matches(host, VIDEO_AD_HOSTS)) return true
+        val u = url.lowercase()
+        return VIDEO_AD_PATH_MARKERS.any { it in u }
     }
 
     fun privacyReport(): Pair<Long, Long> = adsBlocked to trackersBlocked
@@ -89,6 +101,29 @@ class AdBlockEngine(context: Context) {
             return false
         }
 
+        /** Sponsor / pre-roll / VAST video reklam sunucuları */
+        private val VIDEO_AD_HOSTS = setOf(
+            "imasdk.googleapis.com", "googleads.g.doubleclick.net",
+            "pubads.g.doubleclick.net", "securepubads.g.doubleclick.net",
+            "pagead2.googlesyndication.com", "tpc.googlesyndication.com",
+            "ade.googlesyndication.com", "ad.youtube.com", "s0.2mdn.net",
+            "s1.2mdn.net", "static.doubleclick.net", "ad.doubleclick.net",
+            "video-ad-stats.googlesyndication.com", "partnerad.l.doubleclick.net",
+            "adserver.adtech.de", "ads.stickyadstv.com", "cdn.adsafeprotected.com",
+            "fwmrm.net", "v.fwmrm.net", "ad.foxitsoftware.com",
+            "adservice.google.com", "pagead.l.doubleclick.net"
+        )
+
+        private val VIDEO_AD_PATH_MARKERS = listOf(
+            "/pagead/", "/pagead2/", "/pcs/view", "/pcs/click",
+            "/vast/", "vast.xml", "/ima3.js", "/ima3_debug.js",
+            "/ad_status.js", "/activeview", "/sponsorship/",
+            "/sponsor/", "ad_type=video", "output=xml_vast",
+            "/video_ads_", "/get_video_info?adformat",
+            "iu_parts=", "/gampad/", "/adunit/",
+            "doubleclick.net/gampad", "/ads?ad_type"
+        )
+
         /** Temel seviyede kesilen reklam ağları. Analitik hostlar burada yok. */
         private val AD_CORE = setOf(
             "doubleclick.net", "googleadservices.com", "googlesyndication.com",
@@ -99,7 +134,7 @@ class AdBlockEngine(context: Context) {
             "adsterra.com", "fastclick.net", "serving-sys.com", "admob.com",
             "moatads.com", "adsafeprotected.com", "casalemedia.com", "bidswitch.net",
             "smartadserver.com", "adform.net"
-        )
+        ) + VIDEO_AD_HOSTS
 
         private val ANALYTICS = setOf(
             "google-analytics.com", "googletagmanager.com", "segment.io",

@@ -535,69 +535,19 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                     }
                     BrowserSheet.Bookmarks -> BookmarksSheet(viewModel, bookmarks)
                     BrowserSheet.BookmarkTransfer -> BookmarkTransferSheet(viewModel)
-                    BrowserSheet.History -> Column(Modifier.padding(16.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Geçmiş", fontWeight = FontWeight.Bold, fontSize = 20.sp)
-                            TextButton(onClick = viewModel::clearHistory) { Text("Temizle") }
+                    BrowserSheet.History -> HistoryBrowserSheet(
+                        viewModel = viewModel,
+                        history = history,
+                        historyQuery = historyQuery,
+                        onQueryChange = {
+                            historyQuery = it
+                            viewModel.setHistoryQuery(it)
                         }
-                        OutlinedTextField(
-                            value = historyQuery,
-                            onValueChange = {
-                                historyQuery = it
-                                viewModel.setHistoryQuery(it)
-                            },
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                            singleLine = true,
-                            placeholder = { Text("Geçmişte ara") },
-                            leadingIcon = { Icon(Icons.Default.Search, null) }
-                        )
-                        if (history.isEmpty()) {
-                            Text(
-                                if (historyQuery.isBlank()) "Geçmiş boş" else "Sonuç yok",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        LazyColumn {
-                            items(history, key = { it.id }) { h ->
-                                ListRow(h.title, h.url) { viewModel.openHistoryItem(h) }
-                            }
-                        }
-                    }
-                    BrowserSheet.Downloads -> Column(Modifier.padding(16.dp)) {
-                        Text("İndirmeler", fontWeight = FontWeight.Bold, fontSize = 20.sp)
-                        if (downloads.isEmpty()) {
-                            Text("Henüz indirme yok", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        LazyColumn {
-                            items(downloads, key = { it.id }) { d ->
-                                Row(
-                                    Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(Modifier.weight(1f).clickable { viewModel.openDownload(d) }) {
-                                        Text(d.fileName, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
-                                        Text(
-                                            d.status.substringBefore(':').replaceFirstChar { it.uppercase() },
-                                            fontSize = 12.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    IconButton(onClick = {
-                                        val send = viewModel.shareDownload(d)
-                                        if (send != null) {
-                                            context.startActivity(Intent.createChooser(send, "Paylaş"))
-                                        } else {
-                                            viewModel.snackMessage("Dosya henüz paylaşılamıyor")
-                                        }
-                                    }) {
-                                        Icon(Icons.Default.Share, contentDescription = "Paylaş")
-                                    }
-                                    TextButton(onClick = { viewModel.cancelDownload(d) }) { Text("İptal") }
-                                }
-                                HorizontalDivider()
-                            }
-                        }
-                    }
+                    )
+                    BrowserSheet.Downloads -> DownloadsBrowserSheet(
+                        viewModel = viewModel,
+                        downloads = downloads
+                    )
                     BrowserSheet.SiteInfo -> Column(Modifier.padding(16.dp)) {
                         Text("Site bilgisi", fontWeight = FontWeight.Bold, fontSize = 20.sp)
                         Spacer(Modifier.height(12.dp))

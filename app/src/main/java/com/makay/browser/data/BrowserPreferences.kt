@@ -17,14 +17,17 @@ enum class SearchEngine(val label: String, val queryUrl: String) {
 /** Samsung Smart Anti-Tracking benzeri seviyeler */
 enum class TrackingProtection(val label: String, val summary: String) {
     OFF("Kapalı", "Engelleme yok. Üçüncü taraf çerezler açık."),
-    BASIC("Temel", "Bilinen reklam ağları engellenir. Çerezler açık."),
+    BASIC(
+        "Temel",
+        "Reklam ağları ve sponsor/VAST video reklam istekleri engellenir. Çerezler açık."
+    ),
     BALANCED(
         "Dengeli",
-        "Reklam ve izleyiciler engellenir. Google vb. oturum açma için üçüncü taraf çerezler açık."
+        "Reklam, izleyici ve sponsor video kutuları engellenir. Google vb. oturum açma için üçüncü taraf çerezler açık."
     ),
     STRICT(
         "Sıkı",
-        "Parmak izi / oturum kaydı alan adları da engellenir. Üçüncü taraf çerezler kapalı (bazı girişler bozulabilir)."
+        "Parmak izi / oturum kaydı alan adları da engellenir; sayfa içi reklam kutuları gizlenir. Üçüncü taraf çerezler kapalı (bazı girişler bozulabilir)."
     )
 }
 
