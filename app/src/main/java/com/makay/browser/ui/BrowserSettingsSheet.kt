@@ -105,6 +105,7 @@ internal fun SettingsSheet(
     videoAutoplayDelaySec: Int,
     forceDark: Boolean,
     dataSaver: Boolean,
+    scrollButtons: Boolean,
     textZoom: Int,
     blockPopups: Boolean,
     vpnEnabled: Boolean,
@@ -127,6 +128,7 @@ internal fun SettingsSheet(
     onVideoAutoplayDelay: (Int) -> Unit,
     onDark: (Boolean) -> Unit,
     onData: (Boolean) -> Unit,
+    onScrollButtons: (Boolean) -> Unit,
     onTextZoom: (Int) -> Unit,
     onBlockPopups: (Boolean) -> Unit,
     onOpenAccount: () -> Unit,
@@ -306,6 +308,13 @@ internal fun SettingsSheet(
                 }
                 SwitchRow("Koyu tema zorla", forceDark, onDark)
                 SwitchRow("Veri tasarrufu", dataSaver, onData)
+                SwitchRow("Yukarı / aşağı kaydırma düğmeleri", scrollButtons, onScrollButtons)
+                Text(
+                    "Açıkken sayfada aşağı kaydırınca sağ altta yukarı ve aşağı düğmeleri görünür.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 8.dp)
+                )
                 SettingsNavRow("QR kod tara") { onScanQr() }
                 SettingsNavRow("Eklentiler") { onOpenExt() }
             }

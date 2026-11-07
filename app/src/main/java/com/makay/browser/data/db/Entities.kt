@@ -14,7 +14,9 @@ data class BookmarkEntity(
     val url: String,
     val folder: String = "Genel",
     val secretOnly: Boolean = false,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    /** Klasör içi sıralama (küçük = üstte). */
+    val position: Int = 0
 )
 
 @Entity(tableName = "history", indices = [Index("visitedAt"), Index("url")])

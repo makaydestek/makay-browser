@@ -19,13 +19,17 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -39,6 +43,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -66,9 +71,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -77,6 +85,7 @@ import com.makay.browser.browser.BrowserTab
 import com.makay.browser.browser.BrowserViewModel
 import com.makay.browser.browser.UrlUtils
 import com.makay.browser.data.db.BookmarkEntity
+import com.makay.browser.password.SavedCredential
 import com.makay.browser.ui.theme.MakayPrimary
 import com.makay.browser.ui.tv.tvFocusRing
 import com.makay.browser.util.isLeanbackTv
@@ -312,11 +321,17 @@ internal fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> U
 
 @Composable
 internal fun ExtensionsSheet(vm: BrowserViewModel) {
+    val extJson by vm.prefs.extensionsJson.collectAsState()
+    val extensions = remember(extJson) { vm.extensions() }
     Column(Modifier.padding(16.dp)) {
         Text("Eklentiler", fontWeight = FontWeight.Bold, fontSize = 20.sp)
-        Text("Makay eklenti uyumu — içerik engelleyici, çeviri, tema.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            "Makay eklenti uyumu — içerik engelleyici, çeviri, tema.",
+            fontSize = 13.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
         Spacer(Modifier.height(8.dp))
-        vm.extensions().forEach { ext ->
+        extensions.forEach { ext ->
             SwitchRow(ext.name, ext.enabled) { vm.setExtensionEnabled(ext.id, it) }
         }
     }
@@ -325,55 +340,367 @@ internal fun ExtensionsSheet(vm: BrowserViewModel) {
 @Composable
 internal fun PasswordsSheet(vm: BrowserViewModel) {
     val list by vm.passwords.collectAsState()
-    var host by remember { mutableStateOf("") }
-    var user by remember { mutableStateOf("") }
-    var pass by remember { mutableStateOf("") }
-    LaunchedEffect(Unit) {
-        vm.refreshPasswords()
-        val pageHost = UrlUtils.displayHost(vm.activeTab()?.url.orEmpty())
-        if (host.isBlank()) host = pageHost
+    val saveEnabled by vm.prefs.savePasswords.collectAsState()
+    var query by remember { mutableStateOf("") }
+    var selected by remember { mutableStateOf<SavedCredential?>(null) }
+    var showAdd by remember { mutableStateOf(false) }
+    var confirmDeleteId by remember { mutableStateOf<String?>(null) }
+    val clipboard = LocalClipboardManager.current
+
+    LaunchedEffect(Unit) { vm.refreshPasswords() }
+
+    val filtered = remember(list, query) {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) list
+        else list.filter {
+            it.host.contains(q, true) || it.username.contains(q, true)
+        }
     }
-    Column(Modifier.padding(16.dp)) {
-        Text("Şifre yöneticisi", fontWeight = FontWeight.Bold, fontSize = 20.sp)
-        Text(
-            "Yalnızca bu cihazda, Android Keystore ile şifreli saklanır. Senkron yok.",
-            fontSize = 12.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(Modifier.height(8.dp))
-        OutlinedTextField(value = host, onValueChange = { host = it }, label = { Text("Site (host)") }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(value = user, onValueChange = { user = it }, label = { Text("Kullanıcı") }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(
-            value = pass,
-            onValueChange = { pass = it },
-            label = { Text("Şifre") },
-            visualTransformation = PasswordVisualTransformation(),
-            modifier = Modifier.fillMaxWidth()
-        )
-        Button(
-            onClick = {
-                vm.savePassword(host, user, pass)
-                pass = ""
+
+    if (selected != null) {
+        PasswordDetailPane(
+            cred = selected!!,
+            onBack = { selected = null },
+            onCopy = { text ->
+                clipboard.setText(AnnotatedString(text))
+                vm.snackMessage("Panoya kopyalandı")
             },
-            modifier = Modifier.fillMaxWidth()
-        ) { Text("Kaydet") }
-        Spacer(Modifier.height(12.dp))
-        LazyColumn {
-            items(list, key = { it.id }) { c ->
-                Row(
-                    Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(c.host, fontWeight = FontWeight.Medium)
-                        Text("${c.username}  •  ••••••••", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            onDelete = { confirmDeleteId = selected!!.id },
+            onSave = { host, user, pass ->
+                vm.savePassword(host, user, pass)
+                selected = null
+            }
+        )
+    } else {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Text("Şifre yöneticisi", fontWeight = FontWeight.Bold, fontSize = 22.sp)
+            Text(
+                "Yalnızca bu cihazda · Android Keystore ile şifreli",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(10.dp))
+            SwitchRow("Şifreleri kaydet ve öner", saveEnabled) {
+                vm.prefs.setSavePasswords(it)
+            }
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                singleLine = true,
+                label = { Text("Şifrelerde ara") },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { query = "" }) {
+                            Icon(Icons.Default.Close, contentDescription = "Temizle")
+                        }
                     }
-                    TextButton(onClick = { vm.deletePassword(c.id) }) { Text("Sil") }
                 }
-                HorizontalDivider()
+            )
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "${filtered.size} kayıt",
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                TextButton(onClick = { showAdd = true }) {
+                    Icon(Icons.Default.Add, null, Modifier.size(18.dp))
+                    Spacer(Modifier.size(4.dp))
+                    Text("Şifre ekle")
+                }
+            }
+            if (filtered.isEmpty()) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 160.dp)
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(
+                            Icons.Default.Lock,
+                            contentDescription = null,
+                            tint = MakayPrimary.copy(alpha = 0.55f),
+                            modifier = Modifier.size(40.dp)
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            if (query.isBlank()) "Henüz kayıtlı şifre yok"
+                            else "Eşleşen şifre bulunamadı",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            "Giriş yaptığınızda «Şifre kaydedilsin mi?» sorulur.",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                    }
+                }
+            } else {
+                LazyColumn(Modifier.heightIn(max = 460.dp)) {
+                    items(filtered, key = { it.id }) { c ->
+                        PasswordListRow(
+                            cred = c,
+                            onClick = { selected = c }
+                        )
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                        )
+                    }
+                }
             }
         }
     }
+
+    if (showAdd) {
+        PasswordEditorDialog(
+            title = "Şifre ekle",
+            initialHost = UrlUtils.displayHost(vm.activeTab()?.url.orEmpty()),
+            initialUser = "",
+            initialPass = "",
+            onDismiss = { showAdd = false },
+            onSave = { host, user, pass ->
+                vm.savePassword(host, user, pass)
+                showAdd = false
+            }
+        )
+    }
+
+    confirmDeleteId?.let { id ->
+        AlertDialog(
+            onDismissRequest = { confirmDeleteId = null },
+            title = { Text("Şifre silinsin mi?") },
+            text = { Text("Bu işlem geri alınamaz. Kayıt yalnızca bu cihazdan kaldırılır.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.deletePassword(id)
+                    confirmDeleteId = null
+                    selected = null
+                }) { Text("Sil") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteId = null }) { Text("İptal") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun PasswordListRow(cred: SavedCredential, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 12.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(MakayPrimary.copy(alpha = 0.12f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                cred.host.take(1).uppercase().ifBlank { "?" },
+                fontWeight = FontWeight.Bold,
+                color = MakayPrimary
+            )
+        }
+        Spacer(Modifier.size(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                cred.host,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 15.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                cred.username.ifBlank { "Kullanıcı adı yok" },
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Icon(
+            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+        )
+    }
+}
+
+@Composable
+private fun PasswordDetailPane(
+    cred: SavedCredential,
+    onBack: () -> Unit,
+    onCopy: (String) -> Unit,
+    onDelete: () -> Unit,
+    onSave: (String, String, String) -> Unit
+) {
+    var editing by remember { mutableStateOf(false) }
+    var showPass by remember { mutableStateOf(false) }
+
+    if (editing) {
+        PasswordEditorDialog(
+            title = "Şifreyi düzenle",
+            initialHost = cred.host,
+            initialUser = cred.username,
+            initialPass = cred.password,
+            onDismiss = { editing = false },
+            onSave = { h, u, p ->
+                onSave(h, u, p)
+                editing = false
+            }
+        )
+    }
+
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Geri")
+            }
+            Column(Modifier.weight(1f)) {
+                Text(cred.host, fontWeight = FontWeight.Bold, fontSize = 20.sp, maxLines = 1)
+                Text("Kayıtlı şifre", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            IconButton(onClick = onDelete) {
+                Icon(Icons.Default.Delete, contentDescription = "Sil", tint = MaterialTheme.colorScheme.error)
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+            ),
+            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                PasswordFieldRow(
+                    label = "Kullanıcı adı",
+                    value = cred.username.ifBlank { "—" },
+                    onCopy = { if (cred.username.isNotBlank()) onCopy(cred.username) }
+                )
+                PasswordFieldRow(
+                    label = "Şifre",
+                    value = if (showPass) cred.password else "•".repeat(cred.password.length.coerceIn(8, 16)),
+                    onCopy = { onCopy(cred.password) },
+                    trailing = {
+                        IconButton(onClick = { showPass = !showPass }) {
+                            Icon(
+                                if (showPass) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = if (showPass) "Gizle" else "Göster"
+                            )
+                        }
+                    }
+                )
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Button(onClick = { editing = true }, modifier = Modifier.fillMaxWidth()) {
+            Text("Düzenle")
+        }
+    }
+}
+
+@Composable
+private fun PasswordFieldRow(
+    label: String,
+    value: String,
+    onCopy: () -> Unit,
+    trailing: (@Composable () -> Unit)? = null
+) {
+    Column {
+        Text(label, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                value,
+                modifier = Modifier.weight(1f),
+                fontWeight = FontWeight.Medium,
+                fontSize = 16.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            trailing?.invoke()
+            IconButton(onClick = onCopy) {
+                Icon(Icons.Default.ContentCopy, contentDescription = "Kopyala", tint = MakayPrimary)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PasswordEditorDialog(
+    title: String,
+    initialHost: String,
+    initialUser: String,
+    initialPass: String,
+    onDismiss: () -> Unit,
+    onSave: (String, String, String) -> Unit
+) {
+    var host by remember { mutableStateOf(initialHost) }
+    var user by remember { mutableStateOf(initialUser) }
+    var pass by remember { mutableStateOf(initialPass) }
+    var showPass by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = host,
+                    onValueChange = { host = it },
+                    label = { Text("Site") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = user,
+                    onValueChange = { user = it },
+                    label = { Text("Kullanıcı adı") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = pass,
+                    onValueChange = { pass = it },
+                    label = { Text("Şifre") },
+                    singleLine = true,
+                    visualTransformation = if (showPass) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showPass = !showPass }) {
+                            Icon(
+                                if (showPass) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = null
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onSave(host.trim(), user.trim(), pass) },
+                enabled = host.isNotBlank() && pass.isNotEmpty()
+            ) { Text("Kaydet") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("İptal") }
+        }
+    )
 }
 
 internal data class MenuTool(val id: String, val label: String, val icon: ImageVector)

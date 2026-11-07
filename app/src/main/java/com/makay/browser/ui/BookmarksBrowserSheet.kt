@@ -4,6 +4,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,9 +25,9 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -41,10 +42,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -75,7 +78,8 @@ private fun isRootFolder(name: String): Boolean =
  * Samsung / Chrome tarzı yer imi gezgini:
  * - Kök: serbest yer imleri + klasör satırları (›)
  * - Klasör içi: yalnızca o klasörün sayfaları
- * - Uzun basma → çoklu seçim → toplu taşı / sil
+ * - Uzun basıp sürükle → sırala
+ * - «Seç» / seçim modu → toplu taşı / sil
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -87,6 +91,7 @@ fun BookmarksBrowserSheet(vm: BrowserViewModel, bookmarks: List<BookmarkEntity>)
     var showNewFolderDialog by remember { mutableStateOf(false) }
     var newFolderName by remember { mutableStateOf("") }
     var moveTarget by remember { mutableStateOf("") }
+    var orderedIds by remember { mutableStateOf<List<Long>>(emptyList()) }
 
     val folders = remember(bookmarks) {
         bookmarks.map { it.normalizedFolder() }
@@ -96,19 +101,35 @@ fun BookmarksBrowserSheet(vm: BrowserViewModel, bookmarks: List<BookmarkEntity>)
     }
     val rootLinks = remember(bookmarks) {
         bookmarks.filter { isRootFolder(it.folder) }
-            .sortedByDescending { it.createdAt }
+            .sortedWith(compareBy<BookmarkEntity> { it.position }.thenByDescending { it.createdAt })
     }
     val folderLinks = remember(bookmarks, currentFolder) {
         val name = currentFolder ?: return@remember emptyList()
         bookmarks.filter { it.normalizedFolder() == name }
-            .sortedByDescending { it.createdAt }
+            .sortedWith(compareBy<BookmarkEntity> { it.position }.thenByDescending { it.createdAt })
     }
-    val visibleLinks = if (currentFolder == null) rootLinks else folderLinks
+    val visibleLinksBase = if (currentFolder == null) rootLinks else folderLinks
+    // Sürükleme sırasında anlık sıra; DB akışı gelince senkronla
+    val visibleLinks = remember(visibleLinksBase, orderedIds) {
+        if (orderedIds.isEmpty()) visibleLinksBase
+        else {
+            val byId = visibleLinksBase.associateBy { it.id }
+            val fromOrder = orderedIds.mapNotNull { byId[it] }
+            val rest = visibleLinksBase.filter { it.id !in orderedIds.toSet() }
+            fromOrder + rest
+        }
+    }
+    val linksState = rememberUpdatedState(visibleLinks)
     val folderCounts = remember(bookmarks) {
         bookmarks.map { it.normalizedFolder() }
             .filter { it.isNotEmpty() }
             .groupingBy { it }
             .eachCount()
+    }
+
+    // Klasör veya liste değişince yerel sırayı sıfırla
+    androidx.compose.runtime.LaunchedEffect(currentFolder, visibleLinksBase.map { it.id }) {
+        orderedIds = visibleLinksBase.map { it.id }
     }
 
     fun enterSelection(id: Long) {
@@ -124,6 +145,20 @@ fun BookmarksBrowserSheet(vm: BrowserViewModel, bookmarks: List<BookmarkEntity>)
     fun exitSelection() {
         selectionMode = false
         selectedIds = emptySet()
+    }
+
+    fun commitOrder(next: List<Long>) {
+        orderedIds = next
+        vm.reorderBookmarks(next)
+    }
+
+    fun moveBookmark(from: Int, to: Int) {
+        if (from == to || from < 0 || to < 0) return
+        val list = linksState.value.map { it.id }.toMutableList()
+        if (from > list.lastIndex || to > list.lastIndex) return
+        val item = list.removeAt(from)
+        list.add(to, item)
+        commitOrder(list)
     }
 
     Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
@@ -164,14 +199,20 @@ fun BookmarksBrowserSheet(vm: BrowserViewModel, bookmarks: List<BookmarkEntity>)
                     )
                     Text(
                         if (currentFolder == null) {
-                            "${rootLinks.size} sayfa · ${folders.size} klasör"
+                            "${rootLinks.size} sayfa · ${folders.size} klasör · basılı tutup sürükle"
                         } else {
-                            "${folderLinks.size} sayfa · uzun basarak çoklu seç"
+                            "${folderLinks.size} sayfa · basılı tutup sürükle"
                         },
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                TextButton(onClick = {
+                    if (visibleLinks.isNotEmpty()) {
+                        selectionMode = true
+                        selectedIds = emptySet()
+                    }
+                }) { Text("Seç") }
                 TextButton(onClick = { vm.openSheet(BrowserSheet.BookmarkTransfer) }) {
                     Text("Aktar")
                 }
@@ -208,13 +249,44 @@ fun BookmarksBrowserSheet(vm: BrowserViewModel, bookmarks: List<BookmarkEntity>)
         LazyColumn(Modifier.heightIn(max = 480.dp)) {
             // Sayfalar
             items(visibleLinks, key = { "b-${it.id}" }) { bookmark ->
+                val accum = remember(bookmark.id) { floatArrayOf(0f) }
                 BookmarkLinkRow(
                     bookmark = bookmark,
                     selected = bookmark.id in selectedIds,
                     selectionMode = selectionMode,
                     onOpen = { vm.openBookmark(bookmark) },
-                    onLongPress = { enterSelection(bookmark.id) },
-                    onToggle = { toggleSelect(bookmark.id) }
+                    onLongPress = {
+                        if (selectionMode) toggleSelect(bookmark.id)
+                        else enterSelection(bookmark.id)
+                    },
+                    onToggle = { toggleSelect(bookmark.id) },
+                    dragModifier = if (!selectionMode) {
+                        Modifier.pointerInput(bookmark.id) {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = { accum[0] = 0f },
+                                onDragEnd = { accum[0] = 0f },
+                                onDragCancel = { accum[0] = 0f },
+                                onDrag = { change, amount ->
+                                    change.consume()
+                                    val list = linksState.value
+                                    val from = list.indexOfFirst { it.id == bookmark.id }
+                                    if (from < 0) return@detectDragGesturesAfterLongPress
+                                    accum[0] += amount.y
+                                    val step = 56.dp.toPx()
+                                    when {
+                                        accum[0] > step && from < list.lastIndex -> {
+                                            accum[0] = 0f
+                                            moveBookmark(from, from + 1)
+                                        }
+                                        accum[0] < -step && from > 0 -> {
+                                            accum[0] = 0f
+                                            moveBookmark(from, from - 1)
+                                        }
+                                    }
+                                }
+                            )
+                        }
+                    } else Modifier
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
             }
@@ -352,12 +424,14 @@ private fun BookmarkLinkRow(
     selectionMode: Boolean,
     onOpen: () -> Unit,
     onLongPress: () -> Unit,
-    onToggle: () -> Unit
+    onToggle: () -> Unit,
+    dragModifier: Modifier = Modifier
 ) {
     val isTv = LocalContext.current.isLeanbackTv()
     Row(
         Modifier
             .fillMaxWidth()
+            .then(dragModifier)
             .tvFocusRing(isTv, RoundedCornerShape(10.dp))
             .combinedClickable(
                 onClick = { if (selectionMode) onToggle() else onOpen() },
@@ -407,10 +481,10 @@ private fun BookmarkLinkRow(
         }
         if (!selectionMode) {
             Icon(
-                Icons.Default.Language,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
-                modifier = Modifier.size(18.dp)
+                Icons.Default.DragHandle,
+                contentDescription = "Sürükle",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                modifier = Modifier.size(22.dp)
             )
         }
     }

@@ -10,14 +10,17 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface BookmarkDao {
-    @Query("SELECT * FROM bookmarks WHERE secretOnly = :secret ORDER BY createdAt DESC")
+    @Query("SELECT * FROM bookmarks WHERE secretOnly = :secret ORDER BY position ASC, createdAt DESC")
     fun observe(secret: Boolean): Flow<List<BookmarkEntity>>
 
-    @Query("SELECT * FROM bookmarks WHERE (title LIKE '%' || :q || '%' OR url LIKE '%' || :q || '%') AND secretOnly = :secret")
+    @Query("SELECT * FROM bookmarks WHERE (title LIKE '%' || :q || '%' OR url LIKE '%' || :q || '%') AND secretOnly = :secret ORDER BY position ASC, createdAt DESC")
     fun search(q: String, secret: Boolean): Flow<List<BookmarkEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(item: BookmarkEntity): Long
+
+    @Update
+    suspend fun update(item: BookmarkEntity)
 
     @Delete
     suspend fun delete(item: BookmarkEntity)
@@ -31,11 +34,17 @@ interface BookmarkDao {
     @Query("SELECT * FROM bookmarks WHERE url = :url AND secretOnly = :secret LIMIT 1")
     suspend fun find(url: String, secret: Boolean): BookmarkEntity?
 
+    @Query("SELECT COALESCE(MAX(position), -1) FROM bookmarks WHERE secretOnly = :secret AND folder = :folder")
+    suspend fun maxPosition(secret: Boolean, folder: String): Int
+
     @Query("UPDATE bookmarks SET folder = :folder WHERE id = :id")
     suspend fun setFolder(id: Long, folder: String)
 
     @Query("UPDATE bookmarks SET folder = :folder WHERE id IN (:ids)")
     suspend fun setFolderForIds(ids: List<Long>, folder: String)
+
+    @Query("UPDATE bookmarks SET position = :position WHERE id = :id")
+    suspend fun setPosition(id: Long, position: Int)
 
     @Query("DELETE FROM bookmarks WHERE id IN (:ids)")
     suspend fun deleteByIds(ids: List<Long>)

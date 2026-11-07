@@ -521,7 +521,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun onScrollY(y: Int) {
-        val show = y > 360
+        val enabled = prefs.scrollButtons.value
+        val show = enabled && y > 360
         if (_showScrollFabs.value != show) _showScrollFabs.value = show
     }
 
@@ -732,7 +733,21 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun setExtensionEnabled(id: String, enabled: Boolean) {
         val updated = extensions().map { if (it.id == id) it.copy(enabled = enabled) else it }
         prefs.setExtensionsJson(gson.toJson(updated))
-        snack("Eklenti güncellendi")
+        when (id) {
+            "adblock" -> {
+                if (enabled) {
+                    if (prefs.trackingProtection.value == TrackingProtection.OFF) {
+                        prefs.setTrackingProtection(TrackingProtection.BASIC)
+                    } else {
+                        prefs.setAdBlock(true)
+                    }
+                } else {
+                    prefs.setAdBlock(false)
+                }
+            }
+            "dark" -> prefs.setForceDark(enabled)
+        }
+        snack(if (enabled) "Eklenti açıldı" else "Eklenti kapatıldı")
     }
 
     fun openSheet(sheet: BrowserSheet) = _ui.update { it.copy(sheet = sheet) }
@@ -950,11 +965,15 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 db.bookmarks().deleteByUrl(tab.url, secret)
                 snack("Yer imi kaldırıldı")
             } else {
+                val folder = "Genel"
+                val pos = db.bookmarks().maxPosition(secret, folder) + 1
                 db.bookmarks().upsert(
                     BookmarkEntity(
                         title = tab.title,
                         url = tab.url,
-                        secretOnly = secret
+                        folder = folder,
+                        secretOnly = secret,
+                        position = pos
                     )
                 )
                 snack("Yer imi eklendi")
@@ -976,12 +995,14 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 db.bookmarks().setFolder(existing.id, name)
                 snack("Klasör güncellendi")
             } else {
+                val pos = db.bookmarks().maxPosition(secret, name) + 1
                 db.bookmarks().upsert(
                     BookmarkEntity(
                         title = tab.title.ifBlank { UrlUtils.displayHost(tab.url) },
                         url = tab.url,
                         folder = name,
-                        secretOnly = secret
+                        secretOnly = secret,
+                        position = pos
                     )
                 )
                 snack("Yer imi eklendi")
@@ -1014,6 +1035,16 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             db.bookmarks().deleteByIds(ids)
             snack(if (ids.size == 1) "Yer imi silindi" else "${ids.size} yer imi silindi")
+        }
+    }
+
+    /** Aynı klasördeki yer imlerini yeni sıraya göre kaydet. */
+    fun reorderBookmarks(orderedIds: List<Long>) {
+        if (orderedIds.size < 2) return
+        viewModelScope.launch(Dispatchers.IO) {
+            orderedIds.forEachIndexed { index, id ->
+                db.bookmarks().setPosition(id, index)
+            }
         }
     }
 
@@ -1184,12 +1215,15 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             val url = item.url.trim()
             if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) return@forEach
             runCatching {
+                val folder = item.folder.ifBlank { flatFallback }
+                val pos = db.bookmarks().maxPosition(secret, folder) + 1
                 db.bookmarks().upsert(
                     BookmarkEntity(
                         title = item.title.ifBlank { UrlUtils.displayHost(url) },
                         url = url,
-                        folder = item.folder.ifBlank { flatFallback },
-                        secretOnly = secret
+                        folder = folder,
+                        secretOnly = secret,
+                        position = pos
                     )
                 )
                 count++

@@ -143,6 +143,13 @@ class BrowserPreferences private constructor(context: Context) {
     private val _bookmarkBar = MutableStateFlow(prefs.getBoolean("bookmark_bar", false))
     val bookmarkBar: StateFlow<Boolean> = _bookmarkBar.asStateFlow()
 
+    /**
+     * Web sayfalarında yukarı/aşağı kaydırma FAB’ları.
+     * Varsayılan kapalı — kullanıcı Ayarlar’dan açabilir.
+     */
+    private val _scrollButtons = MutableStateFlow(prefs.getBoolean("scroll_buttons", false))
+    val scrollButtons: StateFlow<Boolean> = _scrollButtons.asStateFlow()
+
     fun setSearchEngine(engine: SearchEngine) {
         prefs.edit().putString("search_engine", engine.name).apply()
         _searchEngine.value = engine
@@ -209,6 +216,7 @@ class BrowserPreferences private constructor(context: Context) {
     fun setDataSaver(v: Boolean) { prefs.edit().putBoolean("data_saver", v).apply(); _dataSaver.value = v }
     fun setQuickAccessHome(v: Boolean) { prefs.edit().putBoolean("qa_home", v).apply(); _quickAccessHome.value = v }
     fun setBookmarkBar(v: Boolean) { prefs.edit().putBoolean("bookmark_bar", v).apply(); _bookmarkBar.value = v }
+    fun setScrollButtons(v: Boolean) { prefs.edit().putBoolean("scroll_buttons", v).apply(); _scrollButtons.value = v }
 
     fun hasSecretPassword(): Boolean = secretPinStore.hasPassword()
     fun setSecretPassword(pin: String) = secretPinStore.setPassword(pin)

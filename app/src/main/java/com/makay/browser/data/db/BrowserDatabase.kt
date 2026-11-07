@@ -16,7 +16,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         TabGroupEntity::class,
         DownloadEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class BrowserDatabase : RoomDatabase() {
@@ -66,6 +66,26 @@ abstract class BrowserDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE bookmarks ADD COLUMN position INTEGER NOT NULL DEFAULT 0"
+                )
+                // Mevcut kayıtları createdAt sırasıyla konumlandır (eski → üstte sabit kalsın)
+                db.execSQL(
+                    """
+                    UPDATE bookmarks SET position = (
+                        SELECT COUNT(*) FROM bookmarks AS b2
+                        WHERE b2.secretOnly = bookmarks.secretOnly
+                          AND b2.folder = bookmarks.folder
+                          AND (b2.createdAt > bookmarks.createdAt
+                               OR (b2.createdAt = bookmarks.createdAt AND b2.id > bookmarks.id))
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         @Volatile private var instance: BrowserDatabase? = null
 
         fun get(context: Context): BrowserDatabase {
@@ -75,7 +95,7 @@ abstract class BrowserDatabase : RoomDatabase() {
                     BrowserDatabase::class.java,
                     "makay_browser.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .fallbackToDestructiveMigration()
                     .build()
                     .also { instance = it }

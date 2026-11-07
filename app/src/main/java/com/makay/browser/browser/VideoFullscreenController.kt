@@ -36,7 +36,9 @@ class VideoFullscreenController(
         customView = view
         callback = cb
         originalOrientation = activity.requestedOrientation
-        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        // SENSOR_LANDSCAPE yerine SENSOR: dikeye çevirince Activity portreye geçebilsin
+        // ve otomatik tam ekran çıkışı tetiklensin.
+        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR
 
         val decor = activity.window.decorView as ViewGroup
         val host = FrameLayout(activity).apply {

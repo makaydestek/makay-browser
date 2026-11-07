@@ -107,14 +107,28 @@ object PageBridgeScript {
     }
 
     private const val LOGIN = """
+      function makayFindUser(root){
+        if (!root || !root.querySelector) return null;
+        return root.querySelector('input[type=email],input[type=text],input[name*=user i],input[name*=mail i],input[name*=login i],input[autocomplete=username],input[autocomplete=email]');
+      }
       function makayGrab(form){
-        if (!form || !form.querySelector) return;
-        var p = form.querySelector('input[type=password]');
+        var scope = form && form.querySelector ? form : document;
+        var p = scope.querySelector('input[type=password]');
         if (!p || !p.value) return;
-        var u = form.querySelector('input[type=email],input[type=text],input[name*=user i],input[name*=mail i],input[autocomplete=username]');
+        var u = makayFindUser(scope) || makayFindUser(document);
         try {
           MakayBridge.onLogin(JSON.stringify({u: u ? u.value : '', p: p.value}));
         } catch (e) {}
+      }
+      function makayGrabActivePassword(){
+        var list = document.querySelectorAll('input[type=password]');
+        for (var i=0;i<list.length;i++){
+          var p = list[i];
+          if (!p || !p.value) continue;
+          var form = p.form || p.closest('form') || document;
+          makayGrab(form);
+          return;
+        }
       }
       document.addEventListener('submit', function(e){ makayGrab(e.target); }, true);
       document.addEventListener('focusin', function(e){
@@ -126,10 +140,12 @@ object PageBridgeScript {
       document.addEventListener('click', function(e){
         var t = e.target;
         if (!t || !t.closest) return;
-        var btn = t.closest('button,input[type=submit],[type=submit]');
+        var btn = t.closest('button,input[type=submit],[type=submit], [role=button]');
         if (!btn) return;
         var form = btn.form || btn.closest('form');
         if (form) makayGrab(form);
+        else makayGrabActivePassword();
       }, true);
+      window.addEventListener('pagehide', function(){ makayGrabActivePassword(); }, true);
     """
 }

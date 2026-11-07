@@ -214,10 +214,15 @@ fun BrowserApp(viewModel: BrowserViewModel) {
     val isDefault by viewModel.isDefaultBrowser.collectAsState()
     var webRef by remember { mutableStateOf<WebView?>(null) }
     val showScrollFabs by viewModel.showScrollFabs.collectAsState()
+    val scrollButtonsEnabled by viewModel.prefs.scrollButtons.collectAsState()
     val videoPlaying by viewModel.videoPlaying.collectAsState()
     val videoFullscreen by viewModel.videoFullscreen.collectAsState()
     val configuration = LocalConfiguration.current
     var lastLandscapeFsAt by remember { mutableLongStateOf(0L) }
+
+    LaunchedEffect(scrollButtonsEnabled) {
+        if (!scrollButtonsEnabled) viewModel.onScrollY(0)
+    }
     var secretPin by remember { mutableStateOf("") }
     var showSecretPin by remember { mutableStateOf(false) }
     var setSecretPinMode by remember { mutableStateOf(false) }
@@ -321,16 +326,25 @@ fun BrowserApp(viewModel: BrowserViewModel) {
         }
     }
 
-    // Samsung: yatay çevirince oynayan video otomatik tam ekran
+    // Samsung: yatay → oynayan video tam ekran; dikey → tam ekrandan çık
     LaunchedEffect(configuration.orientation, videoPlaying, videoFullscreen, isTv) {
         if (isTv) return@LaunchedEffect
-        if (configuration.orientation != Configuration.ORIENTATION_LANDSCAPE) return@LaunchedEffect
-        if (!videoPlaying || videoFullscreen) return@LaunchedEffect
-        val now = System.currentTimeMillis()
-        if (now - lastLandscapeFsAt < 1600L) return@LaunchedEffect
-        lastLandscapeFsAt = now
-        delay(180)
-        webRef?.evaluateJavascript(VideoFullscreenController.REQUEST_FULLSCREEN_JS, null)
+        when (configuration.orientation) {
+            Configuration.ORIENTATION_PORTRAIT -> {
+                if (videoFullscreen) {
+                    delay(120)
+                    viewModel.exitVideoFullscreen()
+                }
+            }
+            Configuration.ORIENTATION_LANDSCAPE -> {
+                if (!videoPlaying || videoFullscreen) return@LaunchedEffect
+                val now = System.currentTimeMillis()
+                if (now - lastLandscapeFsAt < 1600L) return@LaunchedEffect
+                lastLandscapeFsAt = now
+                delay(180)
+                webRef?.evaluateJavascript(VideoFullscreenController.REQUEST_FULLSCREEN_JS, null)
+            }
+        }
     }
 
     fun handleBackLikeSamsung() {
@@ -485,7 +499,7 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                 )
 
                 // Samsung: kaydırırken üste/alta git
-                if (tab.url.isNotBlank() && showScrollFabs) {
+                if (tab.url.isNotBlank() && scrollButtonsEnabled && showScrollFabs) {
                     Column(
                         Modifier
                             .align(Alignment.BottomEnd)
@@ -647,6 +661,7 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                         videoAutoplayDelaySec = videoAutoplayDelaySec,
                         forceDark = forceDark,
                         dataSaver = dataSaver,
+                        scrollButtons = scrollButtonsEnabled,
                         textZoom = textZoom,
                         blockPopups = blockPopups,
                         vpnEnabled = vpnEnabled,
@@ -672,6 +687,7 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                         onVideoAutoplayDelay = { viewModel.prefs.setVideoAutoplayDelaySec(it) },
                         onDark = { viewModel.prefs.setForceDark(it) },
                         onData = { viewModel.prefs.setDataSaver(it) },
+                        onScrollButtons = { viewModel.prefs.setScrollButtons(it) },
                         onTextZoom = { viewModel.prefs.setTextZoom(it) },
                         onBlockPopups = { viewModel.prefs.setBlockPopups(it) },
                         onOpenAccount = { viewModel.openSheet(BrowserSheet.Account) },
@@ -914,15 +930,43 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                 onDismissRequest = viewModel::dismissPasswordSave,
                 title = { Text("Şifre kaydedilsin mi?") },
                 text = {
-                    Text(
-                        "${offer.host}\n${offer.username.ifBlank { "Kullanıcı adı yok" }}\nYalnızca bu cihazda şifreli saklanır."
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            "Makay, bu site için şifrenizi cihazda güvenle saklayabilir.",
+                            fontSize = 14.sp
+                        )
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                                .padding(12.dp)
+                        ) {
+                            Text(offer.host, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                            Text(
+                                offer.username.ifBlank { "Kullanıcı adı yok" },
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                "••••••••",
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 2.dp)
+                            )
+                        }
+                        Text(
+                            "Yalnızca bu cihazda · Android Keystore ile şifreli · senkron yok",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 },
                 confirmButton = {
                     TextButton(onClick = viewModel::confirmPasswordSave) { Text("Kaydet") }
                 },
                 dismissButton = {
-                    TextButton(onClick = viewModel::dismissPasswordSave) { Text("Hayır") }
+                    TextButton(onClick = viewModel::dismissPasswordSave) { Text("Şimdi değil") }
                 }
             )
         }
@@ -930,17 +974,32 @@ fun BrowserApp(viewModel: BrowserViewModel) {
         ui.passwordOffer?.let { offer ->
             AlertDialog(
                 onDismissRequest = viewModel::dismissPasswordOffer,
-                title = { Text("Kayıtlı şifre") },
+                title = { Text("Kayıtlı şifre kullanılsın mı?") },
                 text = {
-                    Column {
-                        Text("Bu site için kayıtlı hesap bulundu. Doldurulsun mu?")
-                        Spacer(Modifier.height(8.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            "Bu site için kayıtlı hesap bulundu.",
+                            fontSize = 14.sp
+                        )
+                        Spacer(Modifier.height(6.dp))
                         offer.credentials.forEach { c ->
                             TextButton(
                                 onClick = { viewModel.fillPassword(c) },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text(c.username.ifBlank { c.host }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Column(Modifier.fillMaxWidth()) {
+                                    Text(
+                                        c.username.ifBlank { c.host },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Text(
+                                        c.host,
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
                     }
