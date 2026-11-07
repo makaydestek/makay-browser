@@ -23,7 +23,7 @@ enum class TrackingProtection(val label: String, val summary: String) {
     ),
     BALANCED(
         "Dengeli",
-        "Reklam, izleyici ve sponsor video kutuları engellenir. Google vb. oturum açma için üçüncü taraf çerezler açık."
+        "Reklam, izleyici, VAST/IMA sponsor ve YouTube pre-roll atlanır. Google vb. oturum açma için üçüncü taraf çerezler açık."
     ),
     STRICT(
         "Sıkı",

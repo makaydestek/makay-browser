@@ -104,24 +104,45 @@ class AdBlockEngine(context: Context) {
         /** Sponsor / pre-roll / VAST video reklam sunucuları */
         private val VIDEO_AD_HOSTS = setOf(
             "imasdk.googleapis.com", "googleads.g.doubleclick.net",
+            "googleads4.g.doubleclick.net", "googleads.g.doubleclick.net",
             "pubads.g.doubleclick.net", "securepubads.g.doubleclick.net",
             "pagead2.googlesyndication.com", "tpc.googlesyndication.com",
             "ade.googlesyndication.com", "ad.youtube.com", "s0.2mdn.net",
-            "s1.2mdn.net", "static.doubleclick.net", "ad.doubleclick.net",
+            "s1.2mdn.net", "s2.2mdn.net", "static.doubleclick.net", "ad.doubleclick.net",
             "video-ad-stats.googlesyndication.com", "partnerad.l.doubleclick.net",
             "adserver.adtech.de", "ads.stickyadstv.com", "cdn.adsafeprotected.com",
+            "pixel.adsafeprotected.com", "static.adsafeprotected.com",
             "fwmrm.net", "v.fwmrm.net", "ad.foxitsoftware.com",
-            "adservice.google.com", "pagead.l.doubleclick.net"
+            "adservice.google.com", "pagead.l.doubleclick.net",
+            "ads.mopub.com", "ads.yahoo.com", "ads.twitter.com",
+            "an.facebook.com", "advertising.amazon.com",
+            "secure-assets.rubiconproject.com", "eus.rubiconproject.com",
+            "acdn.adnxs.com", "ib.adnxs.com", "secure.cdn.fastclick.net",
+            "ads.exoclick.com", "syndication.exoclick.com",
+            "cdn.adledge.com", "engine.adzerk.net",
+            "servedby.flashtalking.com", "cdn.flashtalking.com",
+            "adserver.ctasnet.com", "ads.stickyadstv.com",
+            "wrappers.moatads.com", "js.moatads.com",
+            "btloader.com", "api.btloader.com"
         )
 
         private val VIDEO_AD_PATH_MARKERS = listOf(
             "/pagead/", "/pagead2/", "/pcs/view", "/pcs/click",
-            "/vast/", "vast.xml", "/ima3.js", "/ima3_debug.js",
+            "/vast/", "/vmap/", "vast.xml", "vmap.xml",
+            "/ima3.js", "/ima3_debug.js", "/imasdk/",
             "/ad_status.js", "/activeview", "/sponsorship/",
             "/sponsor/", "ad_type=video", "output=xml_vast",
-            "/video_ads_", "/get_video_info?adformat",
+            "/video_ads_", "/get_video_info?adformat", "adformat=",
             "iu_parts=", "/gampad/", "/adunit/",
-            "doubleclick.net/gampad", "/ads?ad_type"
+            "doubleclick.net/gampad", "/ads?ad_type",
+            "/api/stats/ads", "/ptracking", "/pagead/adview",
+            "/pagead/conversion", "/pagead/gen_204",
+            "get_midroll_", "/ad_break", "/adbreak/",
+            "yt_ad", "ad_unit", "/videoplayback/ad",
+            "innovid.com", "spotxchange.com", "teads.tv",
+            "/adsystem/", "amazon-adsystem",
+            "googlesyndication.com/pagead",
+            "doubleclick.net/pagead"
         )
 
         /** Temel seviyede kesilen reklam ağları. Analitik hostlar burada yok. */

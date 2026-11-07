@@ -43,6 +43,12 @@ class MakayJsBridge(private val viewModel: BrowserViewModel) {
     }
 
     @JavascriptInterface
+    fun onVideoPlayback(state: String?) {
+        val playing = state.equals("play", true) || state.equals("fs", true)
+        viewModel.setVideoPlaying(playing)
+    }
+
+    @JavascriptInterface
     fun onPasswordFocus() {
         if (!viewModel.acceptsPasswordBridge()) return
         viewModel.onPasswordFieldFocused()
@@ -91,6 +97,7 @@ object PageBridgeScript {
     ): String = buildString {
         append(ssoAssist())
         append(VideoLazyPlayScript.enable(videoAutoplayDelayMs))
+        append(VideoPlaybackScript.ENABLE)
         if (adHide) append(AdHideScript.ENABLE)
         if (captureLogin) {
             append("(function(){ if (window.__makayWatch) return; window.__makayWatch = true;")

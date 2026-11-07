@@ -497,6 +497,29 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     private val _showScrollFabs = MutableStateFlow(false)
     val showScrollFabs: StateFlow<Boolean> = _showScrollFabs.asStateFlow()
 
+    private val _videoPlaying = MutableStateFlow(false)
+    val videoPlaying: StateFlow<Boolean> = _videoPlaying.asStateFlow()
+
+    private val _videoFullscreen = MutableStateFlow(false)
+    val videoFullscreen: StateFlow<Boolean> = _videoFullscreen.asStateFlow()
+
+    fun setVideoPlaying(playing: Boolean) {
+        if (_videoPlaying.value != playing) _videoPlaying.value = playing
+    }
+
+    fun setVideoFullscreen(active: Boolean) {
+        if (_videoFullscreen.value != active) _videoFullscreen.value = active
+    }
+
+    /** WebView katmanı tarafından bağlanır — native custom view kapatma */
+    @Volatile
+    var hideVideoFullscreen: (() -> Unit)? = null
+
+    fun exitVideoFullscreen() {
+        hideVideoFullscreen?.invoke()
+        setVideoFullscreen(false)
+    }
+
     fun onScrollY(y: Int) {
         val show = y > 360
         if (_showScrollFabs.value != show) _showScrollFabs.value = show
@@ -1554,6 +1577,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         val delayMs = prefs.videoAutoplayDelaySec.value.coerceIn(0, 5) * 1000
         val scripts = buildString {
             append(VideoLazyPlayScript.enable(delayMs))
+            append(VideoPlaybackScript.ENABLE)
             if (prefs.trackingProtection.value != TrackingProtection.OFF) {
                 append(AdHideScript.ENABLE)
             }

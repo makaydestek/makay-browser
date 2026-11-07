@@ -2,6 +2,7 @@ package com.makay.browser.ui
 
 import android.app.Application
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
 import android.webkit.WebView
 import androidx.activity.compose.BackHandler
@@ -105,6 +106,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -121,6 +123,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -142,6 +145,7 @@ import com.makay.browser.browser.BrowserSheet
 import com.makay.browser.browser.BrowserViewModel
 import com.makay.browser.browser.DefaultBrowserHelper
 import com.makay.browser.browser.UrlUtils
+import com.makay.browser.browser.VideoFullscreenController
 import com.makay.browser.data.SearchEngine
 import com.makay.browser.data.db.BookmarkEntity
 import com.makay.browser.data.db.QuickAccessEntity
@@ -210,6 +214,10 @@ fun BrowserApp(viewModel: BrowserViewModel) {
     val isDefault by viewModel.isDefaultBrowser.collectAsState()
     var webRef by remember { mutableStateOf<WebView?>(null) }
     val showScrollFabs by viewModel.showScrollFabs.collectAsState()
+    val videoPlaying by viewModel.videoPlaying.collectAsState()
+    val videoFullscreen by viewModel.videoFullscreen.collectAsState()
+    val configuration = LocalConfiguration.current
+    var lastLandscapeFsAt by remember { mutableLongStateOf(0L) }
     var secretPin by remember { mutableStateOf("") }
     var showSecretPin by remember { mutableStateOf(false) }
     var setSecretPinMode by remember { mutableStateOf(false) }
@@ -313,8 +321,21 @@ fun BrowserApp(viewModel: BrowserViewModel) {
         }
     }
 
+    // Samsung: yatay çevirince oynayan video otomatik tam ekran
+    LaunchedEffect(configuration.orientation, videoPlaying, videoFullscreen, isTv) {
+        if (isTv) return@LaunchedEffect
+        if (configuration.orientation != Configuration.ORIENTATION_LANDSCAPE) return@LaunchedEffect
+        if (!videoPlaying || videoFullscreen) return@LaunchedEffect
+        val now = System.currentTimeMillis()
+        if (now - lastLandscapeFsAt < 1600L) return@LaunchedEffect
+        lastLandscapeFsAt = now
+        delay(180)
+        webRef?.evaluateJavascript(VideoFullscreenController.REQUEST_FULLSCREEN_JS, null)
+    }
+
     fun handleBackLikeSamsung() {
         when {
+            videoFullscreen -> viewModel.exitVideoFullscreen()
             imeVisible || omniboxEditing -> {
                 keyboardController?.hide()
                 focusManager.clearFocus(force = true)
@@ -333,10 +354,13 @@ fun BrowserApp(viewModel: BrowserViewModel) {
         Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding()
-            .navigationBarsPadding()
+            .then(
+                if (videoFullscreen) Modifier
+                else Modifier.statusBarsPadding().navigationBarsPadding()
+            )
     ) {
         Column(Modifier.fillMaxSize()) {
+            if (!videoFullscreen) {
             // Samsung Internet: üst adres çubuğu
             TopAddressBar(
                 pageUrl = tab.url,
@@ -378,6 +402,7 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                     }
                 )
             }
+            } // !videoFullscreen chrome
 
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 // WebView dikey kaydırması Compose pointerInput ile SARILMASIN
@@ -490,6 +515,7 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                 )
             }
 
+            if (!videoFullscreen) {
             // Samsung Internet: alt gezinme çubuğu
             BottomNavBar(
                 secret = ui.secretMode,
@@ -509,6 +535,7 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                 onSettings = { viewModel.openSheet(BrowserSheet.Settings) },
                 onSwipeTabs = viewModel::selectAdjacentTab
             )
+            }
         }
 
         if (ui.sheet != BrowserSheet.None) {

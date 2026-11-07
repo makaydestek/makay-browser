@@ -49,6 +49,7 @@ import com.makay.browser.browser.DownloadHelper
 import com.makay.browser.browser.MakayJsBridge
 import com.makay.browser.browser.PageBridgeScript
 import com.makay.browser.browser.SafeBrowsing
+import com.makay.browser.browser.VideoFullscreenController
 import com.makay.browser.browser.VideoLazyPlayScript
 import com.makay.browser.browser.toSiteInfo
 import com.makay.browser.data.TrackingProtection
@@ -143,6 +144,11 @@ fun BrowserWebView(
         holder.fileLauncher = fileLauncher
         holder.permLauncher = permLauncher
         onDispose {
+            holder.fullscreenController?.hide()
+            holder.fullscreenController = null
+            viewModel.hideVideoFullscreen = null
+            viewModel.setVideoFullscreen(false)
+            viewModel.setVideoPlaying(false)
             holder.dismissOauthPopup()
             viewModel.setOauthOverlayVisible(false)
             runCatching { fileLauncher.unregister() }
@@ -202,6 +208,29 @@ fun BrowserWebView(
                 override fun onProgressChanged(view: WebView?, newProgress: Int) {
                     if (viewModel.ui.value.activeTabId != tab) return
                     viewModel.onProgress(newProgress)
+                }
+
+                override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                    if (view == null) {
+                        callback?.onCustomViewHidden()
+                        return
+                    }
+                    val act = activity ?: run {
+                        callback?.onCustomViewHidden()
+                        return
+                    }
+                    val ctrl = holder.fullscreenController ?: VideoFullscreenController(act) { active ->
+                        viewModel.setVideoFullscreen(active)
+                        if (active) viewModel.setVideoPlaying(true)
+                    }.also {
+                        holder.fullscreenController = it
+                        viewModel.hideVideoFullscreen = { it.hide() }
+                    }
+                    ctrl.show(view, callback)
+                }
+
+                override fun onHideCustomView() {
+                    holder.fullscreenController?.hide()
                 }
 
                 override fun onShowFileChooser(
@@ -770,6 +799,7 @@ private class WebViewChromeBridge {
     var geoOrigin: String? = null
     var popupHost: FrameLayout? = null
     var popupWebView: WebView? = null
+    var fullscreenController: VideoFullscreenController? = null
     @Volatile var blockPopups: Boolean = true
     /** Google SSO öncesi site URL'si — tamamlanamazsa geri dönüş */
     @Volatile var oauthReturnUrl: String? = null
