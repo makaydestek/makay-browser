@@ -106,7 +106,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -218,7 +217,13 @@ fun BrowserApp(viewModel: BrowserViewModel) {
     val videoPlaying by viewModel.videoPlaying.collectAsState()
     val videoFullscreen by viewModel.videoFullscreen.collectAsState()
     val configuration = LocalConfiguration.current
-    var lastLandscapeFsAt by remember { mutableLongStateOf(0L) }
+    // Yatay + video: chrome gizlenir ama video.requestFullscreen() YAPILMAZ —
+    // aksi halde site oynatıcı kontrolleri (oynat/duraklat/ileri/geri) kaybolur/kırılır.
+    val landscapeVideoImmersive = !isTv &&
+        videoPlaying &&
+        !videoFullscreen &&
+        configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val hideBrowserChrome = videoFullscreen || landscapeVideoImmersive
 
     LaunchedEffect(scrollButtonsEnabled) {
         if (!scrollButtonsEnabled) viewModel.onScrollY(0)
@@ -326,24 +331,23 @@ fun BrowserApp(viewModel: BrowserViewModel) {
         }
     }
 
-    // Samsung: yatay → oynayan video tam ekran; dikey → tam ekrandan çık
-    LaunchedEffect(configuration.orientation, videoPlaying, videoFullscreen, isTv) {
+    // Dikey: native HTML5 tam ekrandan çık
+    LaunchedEffect(configuration.orientation, videoFullscreen, isTv) {
         if (isTv) return@LaunchedEffect
-        when (configuration.orientation) {
-            Configuration.ORIENTATION_PORTRAIT -> {
-                if (videoFullscreen) {
-                    delay(120)
-                    viewModel.exitVideoFullscreen()
-                }
-            }
-            Configuration.ORIENTATION_LANDSCAPE -> {
-                if (!videoPlaying || videoFullscreen) return@LaunchedEffect
-                val now = System.currentTimeMillis()
-                if (now - lastLandscapeFsAt < 1600L) return@LaunchedEffect
-                lastLandscapeFsAt = now
-                delay(180)
-                webRef?.evaluateJavascript(VideoFullscreenController.REQUEST_FULLSCREEN_JS, null)
-            }
+        if (configuration.orientation == Configuration.ORIENTATION_PORTRAIT && videoFullscreen) {
+            delay(120)
+            viewModel.exitVideoFullscreen()
+        }
+    }
+
+    // Yatay video immersif: sistem çubuklarını gizle (native FS kendi immersive'ini yönetir)
+    DisposableEffect(landscapeVideoImmersive) {
+        val act = activity
+        if (landscapeVideoImmersive && act != null) {
+            VideoFullscreenController.enterImmersive(act)
+            onDispose { VideoFullscreenController.exitImmersive(act) }
+        } else {
+            onDispose { }
         }
     }
 
@@ -369,12 +373,12 @@ fun BrowserApp(viewModel: BrowserViewModel) {
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .then(
-                if (videoFullscreen) Modifier
+                if (hideBrowserChrome) Modifier
                 else Modifier.statusBarsPadding().navigationBarsPadding()
             )
     ) {
         Column(Modifier.fillMaxSize()) {
-            if (!videoFullscreen) {
+            if (!hideBrowserChrome) {
             // Samsung Internet: üst adres çubuğu
             TopAddressBar(
                 pageUrl = tab.url,
@@ -416,7 +420,7 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                     }
                 )
             }
-            } // !videoFullscreen chrome
+            } // !hideBrowserChrome chrome
 
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 // WebView dikey kaydırması Compose pointerInput ile SARILMASIN
@@ -463,7 +467,8 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                     )
                 }
 
-                // Kenar geri jesti: yalnızca 20dp şerit — tüm ekranı yakalamaz
+                // Kenar geri jesti: video immersifte kapalı (kontrolleri engellemesin)
+                if (!hideBrowserChrome) {
                 val edgeMod = Modifier
                     .fillMaxHeight()
                     .width(20.dp)
@@ -497,9 +502,10 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                             )
                         }
                 )
+                }
 
                 // Samsung: kaydırırken üste/alta git
-                if (tab.url.isNotBlank() && scrollButtonsEnabled && showScrollFabs) {
+                if (!hideBrowserChrome && tab.url.isNotBlank() && scrollButtonsEnabled && showScrollFabs) {
                     Column(
                         Modifier
                             .align(Alignment.BottomEnd)
@@ -529,7 +535,7 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                 )
             }
 
-            if (!videoFullscreen) {
+            if (!hideBrowserChrome) {
             // Samsung Internet: alt gezinme çubuğu
             BottomNavBar(
                 secret = ui.secretMode,

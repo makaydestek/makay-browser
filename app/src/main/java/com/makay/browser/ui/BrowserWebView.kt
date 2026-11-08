@@ -226,7 +226,8 @@ fun BrowserWebView(
                         holder.fullscreenController = it
                         viewModel.hideVideoFullscreen = { it.hide() }
                     }
-                    ctrl.show(view, callback)
+                    // Dokunma/z-sırası çakışmasın diye aktif WebView'i geçici gizle
+                    ctrl.show(view, callback, webView = this@apply)
                 }
 
                 override fun onHideCustomView() {

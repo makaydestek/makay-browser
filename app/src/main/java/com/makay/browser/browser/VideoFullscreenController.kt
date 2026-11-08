@@ -4,12 +4,14 @@ import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.graphics.Color
 import android.os.Build
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.webkit.WebChromeClient
+import android.webkit.WebView
 import android.widget.FrameLayout
 
 /**
@@ -24,11 +26,11 @@ class VideoFullscreenController(
     private var callback: WebChromeClient.CustomViewCallback? = null
     private var container: FrameLayout? = null
     private var originalOrientation: Int = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-    private var originalSystemUi: Int = 0
+    private var hiddenWebView: WebView? = null
 
     val isActive: Boolean get() = customView != null
 
-    fun show(view: View, cb: WebChromeClient.CustomViewCallback?) {
+    fun show(view: View, cb: WebChromeClient.CustomViewCallback?, webView: WebView? = null) {
         if (customView != null) {
             // Ardışık çağrı — eskisini kapat
             hideInternal(notifyWeb = false)
@@ -40,15 +42,15 @@ class VideoFullscreenController(
         // ve otomatik tam ekran çıkışı tetiklensin.
         activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR
 
+        // Altındaki WebView (özellikle SurfaceView) dokunmayı / z-sırasını bozmasın.
+        hiddenWebView = webView?.also { it.visibility = View.INVISIBLE }
+
         val decor = activity.window.decorView as ViewGroup
-        val host = FrameLayout(activity).apply {
-            setBackgroundColor(Color.BLACK)
+        val host = FullscreenHolder(activity).apply {
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
-            isClickable = true
-            isFocusable = true
             addView(
                 view,
                 FrameLayout.LayoutParams(
@@ -59,8 +61,12 @@ class VideoFullscreenController(
         }
         decor.addView(host)
         host.bringToFront()
+        host.elevation = 64f
+        view.isFocusable = true
+        view.isFocusableInTouchMode = true
+        view.requestFocus()
         container = host
-        enterImmersive()
+        enterImmersive(activity)
         onActiveChanged(true)
     }
 
@@ -81,7 +87,9 @@ class VideoFullscreenController(
             (view?.parent as? ViewGroup)?.removeView(view)
             (host?.parent as? ViewGroup)?.removeView(host)
         }
-        exitImmersive()
+        hiddenWebView?.visibility = View.VISIBLE
+        hiddenWebView = null
+        exitImmersive(activity)
         activity.requestedOrientation = originalOrientation
         if (notifyWeb) {
             runCatching { cb?.onCustomViewHidden() }
@@ -89,73 +97,68 @@ class VideoFullscreenController(
         onActiveChanged(false)
     }
 
-    private fun enterImmersive() {
-        val window = activity.window
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            window.setDecorFitsSystemWindows(false)
-            window.insetsController?.let { c ->
-                c.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
-                c.systemBarsBehavior =
-                    WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            }
-        } else {
-            @Suppress("DEPRECATION")
-            originalSystemUi = window.decorView.systemUiVisibility
-            @Suppress("DEPRECATION")
-            window.decorView.systemUiVisibility = (
-                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                    or View.SYSTEM_UI_FLAG_FULLSCREEN
-                    or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                    or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                    or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                    or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                )
+    /**
+     * Artık dokunuşları yutan clickable FrameLayout yerine:
+     * çocuklara (video kontrolleri) öncelik verir, boş alan tıklamasını yer.
+     */
+    private class FullscreenHolder(activity: Activity) : FrameLayout(activity) {
+        init {
+            setBackgroundColor(Color.BLACK)
+            isFocusable = true
+            isFocusableInTouchMode = true
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         }
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-    }
 
-    private fun exitImmersive() {
-        val window = activity.window
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            window.setDecorFitsSystemWindows(true)
-            window.insetsController?.show(
-                WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars()
-            )
-        } else {
-            @Suppress("DEPRECATION")
-            window.decorView.systemUiVisibility = originalSystemUi
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            // Çocuk işlemediyse yut — altındaki Compose/WebView'e sızmasın
+            return true
         }
-        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
     companion object {
-        /** Oynayan videoyu HTML5 fullscreen'e al (yatay otomatik için). */
-        const val REQUEST_FULLSCREEN_JS = """
-(function(){
-  try {
-    if (document.fullscreenElement || document.webkitFullscreenElement) return 'already';
-    var list = document.querySelectorAll('video');
-    var v = null;
-    for (var i=0;i<list.length;i++){
-      var cand = list[i];
-      if (!cand) continue;
-      if (!cand.paused && cand.readyState > 1) { v = cand; break; }
-    }
-    if (!v) {
-      for (var j=0;j<list.length;j++){
-        var c2 = list[j];
-        if (!c2) continue;
-        var r = c2.getBoundingClientRect();
-        if (r.width >= 80 && r.height >= 45) { v = c2; break; }
-      }
-    }
-    if (!v) return 'none';
-    if (v.requestFullscreen) { v.requestFullscreen(); return 'ok'; }
-    if (v.webkitRequestFullscreen) { v.webkitRequestFullscreen(); return 'ok'; }
-    if (v.webkitEnterFullscreen) { v.webkitEnterFullscreen(); return 'ok'; }
-    return 'unsupported';
-  } catch (e) { return 'err'; }
-})();
-"""
+        /**
+         * Yatay + oynayan video için tarayıcı chrome'unu gizlerken sistem çubuklarını
+         * immersive yap. video.requestFullscreen() ÇAĞIRMA — site oynatıcı
+         * kontrolleri (oynat/duraklat/seek) WebView içinde kalır.
+         */
+        fun enterImmersive(activity: Activity) {
+            val window = activity.window
+            // enableEdgeToEdge ile uyum için setDecorFitsSystemWindows dokunulmaz
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                window.insetsController?.let { c ->
+                    c.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+                    c.systemBarsBehavior =
+                        WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                window.decorView.systemUiVisibility = (
+                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                        or View.SYSTEM_UI_FLAG_FULLSCREEN
+                        or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                        or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                        or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                        or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                    )
+            }
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+
+        fun exitImmersive(activity: Activity) {
+            val window = activity.window
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                window.insetsController?.show(
+                    WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars()
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                window.decorView.systemUiVisibility = (
+                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                        or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                        or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                    )
+            }
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
     }
 }
