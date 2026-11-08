@@ -26,10 +26,10 @@ class VideoFullscreenController(
     private var callback: WebChromeClient.CustomViewCallback? = null
     private var container: FrameLayout? = null
     private var originalOrientation: Int = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-    private var hiddenWebView: WebView? = null
 
     val isActive: Boolean get() = customView != null
 
+    @Suppress("UNUSED_PARAMETER")
     fun show(view: View, cb: WebChromeClient.CustomViewCallback?, webView: WebView? = null) {
         if (customView != null) {
             // Ardışık çağrı — eskisini kapat
@@ -41,9 +41,6 @@ class VideoFullscreenController(
         // SENSOR_LANDSCAPE yerine SENSOR: dikeye çevirince Activity portreye geçebilsin
         // ve otomatik tam ekran çıkışı tetiklensin.
         activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR
-
-        // Altındaki WebView (özellikle SurfaceView) dokunmayı / z-sırasını bozmasın.
-        hiddenWebView = webView?.also { it.visibility = View.INVISIBLE }
 
         val decor = activity.window.decorView as ViewGroup
         val host = FullscreenHolder(activity).apply {
@@ -87,8 +84,6 @@ class VideoFullscreenController(
             (view?.parent as? ViewGroup)?.removeView(view)
             (host?.parent as? ViewGroup)?.removeView(host)
         }
-        hiddenWebView?.visibility = View.VISIBLE
-        hiddenWebView = null
         exitImmersive(activity)
         activity.requestedOrientation = originalOrientation
         if (notifyWeb) {
@@ -98,8 +93,8 @@ class VideoFullscreenController(
     }
 
     /**
-     * Artık dokunuşları yutan clickable FrameLayout yerine:
-     * çocuklara (video kontrolleri) öncelik verir, boş alan tıklamasını yer.
+     * Çocuklara (video kontrolleri) öncelik verir; boş alan tıklamasını yer,
+     * altındaki Compose/WebView'e sızdırmaz.
      */
     private class FullscreenHolder(activity: Activity) : FrameLayout(activity) {
         init {
@@ -109,18 +104,121 @@ class VideoFullscreenController(
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         }
 
-        override fun onTouchEvent(event: MotionEvent): Boolean {
-            // Çocuk işlemediyse yut — altındaki Compose/WebView'e sızmasın
-            return true
-        }
+        override fun onTouchEvent(event: MotionEvent): Boolean = true
     }
 
     companion object {
         /**
-         * Yatay + oynayan video için tarayıcı chrome'unu gizlerken sistem çubuklarını
-         * immersive yap. video.requestFullscreen() ÇAĞIRMA — site oynatıcı
-         * kontrolleri (oynat/duraklat/seek) WebView içinde kalır.
+         * Yatay çevirince oynayan videoyu tam ekrana al.
+         * 1) Sitenin kendi tam ekran düğmesi (kontroller korunur)
+         * 2) HTML5 video.requestFullscreen + controls
          */
+        const val REQUEST_FULLSCREEN_JS = """
+(function(){
+  try {
+    if (document.fullscreenElement || document.webkitFullscreenElement) return 'already';
+    if (document.documentElement.getAttribute('data-makay-video-fs') === '1') return 'already';
+    var btnSel = [
+      'button[aria-label*="Full screen" i]',
+      'button[aria-label*="Fullscreen" i]',
+      'button[aria-label*="Tam ekran" i]',
+      'button[title*="Full screen" i]',
+      'button[title*="Tam ekran" i]',
+      '.ytp-fullscreen-button',
+      '.vjs-fullscreen-control',
+      '.jw-icon-fullscreen',
+      '[data-fullscreen-button]',
+      'button.fullscreen',
+      '.plyr__control--fullscreen',
+      '[class*="fullscreen"][role="button"]'
+    ];
+    for (var s = 0; s < btnSel.length; s++) {
+      try {
+        var nodes = document.querySelectorAll(btnSel[s]);
+        for (var n = 0; n < nodes.length; n++) {
+          var b = nodes[n];
+          if (!b) continue;
+          var st = window.getComputedStyle(b);
+          if (st && (st.display === 'none' || st.visibility === 'hidden')) continue;
+          b.click();
+          return 'btn';
+        }
+      } catch (e1) {}
+    }
+    var list = document.querySelectorAll('video');
+    var v = null;
+    for (var i = 0; i < list.length; i++) {
+      var cand = list[i];
+      if (!cand) continue;
+      if (!cand.paused && cand.readyState > 1) { v = cand; break; }
+    }
+    if (!v) {
+      for (var j = 0; j < list.length; j++) {
+        var c2 = list[j];
+        if (!c2) continue;
+        var r = c2.getBoundingClientRect();
+        if (r.width >= 80 && r.height >= 45) { v = c2; break; }
+      }
+    }
+    if (!v) return 'none';
+    try { v.controls = true; v.setAttribute('controls', 'controls'); } catch (e2) {}
+    try {
+      if (v.requestFullscreen) { v.requestFullscreen(); return 'ok'; }
+      if (v.webkitRequestFullscreen) { v.webkitRequestFullscreen(); return 'ok'; }
+      if (v.webkitEnterFullscreen) { v.webkitEnterFullscreen(); return 'ok'; }
+    } catch (e3) {}
+    // Native FS yoksa: videoyu viewport'a yay (letterbox kalmasın)
+    try {
+      if (!v.__makayFsStyle) {
+        v.__makayFsStyle = {
+          position: v.style.position, left: v.style.left, top: v.style.top,
+          width: v.style.width, height: v.style.height, zIndex: v.style.zIndex,
+          maxWidth: v.style.maxWidth, maxHeight: v.style.maxHeight,
+          objectFit: v.style.objectFit, background: v.style.background
+        };
+      }
+      v.style.position = 'fixed';
+      v.style.left = '0';
+      v.style.top = '0';
+      v.style.width = '100vw';
+      v.style.height = '100vh';
+      v.style.maxWidth = '100vw';
+      v.style.maxHeight = '100vh';
+      v.style.zIndex = '2147483646';
+      v.style.objectFit = 'contain';
+      v.style.background = '#000';
+      document.documentElement.setAttribute('data-makay-video-fs', '1');
+      return 'css';
+    } catch (e4) { return 'unsupported'; }
+  } catch (e) { return 'err'; }
+})();
+"""
+
+        /** Dikey dönüşte CSS tam ekran yedeğini ve HTML fullscreen'i temizle. */
+        const val EXIT_FULLSCREEN_JS = """
+(function(){
+  try {
+    if (document.exitFullscreen) document.exitFullscreen();
+    else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+  } catch (e) {}
+  try {
+    var list = document.querySelectorAll('video');
+    for (var i = 0; i < list.length; i++) {
+      var v = list[i];
+      if (!v || !v.__makayFsStyle) continue;
+      var o = v.__makayFsStyle;
+      v.style.position = o.position; v.style.left = o.left; v.style.top = o.top;
+      v.style.width = o.width; v.style.height = o.height; v.style.zIndex = o.zIndex;
+      v.style.maxWidth = o.maxWidth; v.style.maxHeight = o.maxHeight;
+      v.style.objectFit = o.objectFit; v.style.background = o.background;
+      try { delete v.__makayFsStyle; } catch (e2) { v.__makayFsStyle = null; }
+    }
+    document.documentElement.removeAttribute('data-makay-video-fs');
+  } catch (e3) {}
+  return 'ok';
+})();
+"""
+
         fun enterImmersive(activity: Activity) {
             val window = activity.window
             // enableEdgeToEdge ile uyum için setDecorFitsSystemWindows dokunulmaz

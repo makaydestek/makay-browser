@@ -106,6 +106,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -217,8 +218,8 @@ fun BrowserApp(viewModel: BrowserViewModel) {
     val videoPlaying by viewModel.videoPlaying.collectAsState()
     val videoFullscreen by viewModel.videoFullscreen.collectAsState()
     val configuration = LocalConfiguration.current
-    // Yatay + video: chrome gizlenir ama video.requestFullscreen() YAPILMAZ —
-    // aksi halde site oynatıcı kontrolleri (oynat/duraklat/ileri/geri) kaybolur/kırılır.
+    var lastLandscapeFsAt by remember { mutableLongStateOf(0L) }
+    // Native FS gelene kadar geçici: chrome gizle (letterbox hissini azaltır)
     val landscapeVideoImmersive = !isTv &&
         videoPlaying &&
         !videoFullscreen &&
@@ -331,16 +332,27 @@ fun BrowserApp(viewModel: BrowserViewModel) {
         }
     }
 
-    // Dikey: native HTML5 tam ekrandan çık
-    LaunchedEffect(configuration.orientation, videoFullscreen, isTv) {
+    // Samsung: yatay → oynayan video tam ekran; dikey → tam ekrandan çık
+    LaunchedEffect(configuration.orientation, videoPlaying, videoFullscreen, isTv) {
         if (isTv) return@LaunchedEffect
-        if (configuration.orientation == Configuration.ORIENTATION_PORTRAIT && videoFullscreen) {
-            delay(120)
-            viewModel.exitVideoFullscreen()
+        when (configuration.orientation) {
+            Configuration.ORIENTATION_PORTRAIT -> {
+                delay(120)
+                if (videoFullscreen) viewModel.exitVideoFullscreen()
+                webRef?.evaluateJavascript(VideoFullscreenController.EXIT_FULLSCREEN_JS, null)
+            }
+            Configuration.ORIENTATION_LANDSCAPE -> {
+                if (!videoPlaying || videoFullscreen) return@LaunchedEffect
+                val now = System.currentTimeMillis()
+                if (now - lastLandscapeFsAt < 1600L) return@LaunchedEffect
+                lastLandscapeFsAt = now
+                delay(180)
+                webRef?.evaluateJavascript(VideoFullscreenController.REQUEST_FULLSCREEN_JS, null)
+            }
         }
     }
 
-    // Yatay video immersif: sistem çubuklarını gizle (native FS kendi immersive'ini yönetir)
+    // Native FS gelene kadar yatayda sistem çubuklarını gizle
     DisposableEffect(landscapeVideoImmersive) {
         val act = activity
         if (landscapeVideoImmersive && act != null) {
