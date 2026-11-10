@@ -59,9 +59,12 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -131,9 +134,12 @@ internal fun TopAddressBar(
     // Samsung: ★ 🔒 google.com  ↻ + koruma rozeti
     val isTv = LocalContext.current.isLeanbackTv()
     val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
     var editing by remember { mutableStateOf(false) }
     // TV: TextField ancak OK ile «silahlanır»; aksi halde klavye açılmaz
     var tvArmed by remember { mutableStateOf(false) }
+    // Odaklanınca tam seçim (çift tık gibi) için TextFieldValue
+    var fieldValue by remember { mutableStateOf(TextFieldValue("")) }
     val displayValue = when {
         editing -> uiAddress
         pageUrl.isBlank() -> uiAddress
@@ -143,12 +149,30 @@ internal fun TopAddressBar(
     val accent = if (secret) Color(0xFFBF5AF2) else MakayPrimary
     val showEditor = !isTv || tvArmed
 
+    fun beginEditSelectAll() {
+        val full = pageUrl.ifBlank { uiAddress }
+        editing = true
+        onAddress(full)
+        fieldValue = TextFieldValue(
+            text = full,
+            selection = TextRange(0, full.length)
+        )
+        onEditingChange(true)
+    }
+
+    fun finishEditAndHideKeyboard(submitText: String? = null) {
+        if (submitText != null) onSubmit(submitText)
+        editing = false
+        if (isTv) tvArmed = false
+        keyboard?.hide()
+        focusManager.clearFocus(force = true)
+        onEditingChange(false)
+    }
+
     LaunchedEffect(forceEditToken) {
         if (forceEditToken != 0L && isTv) {
             tvArmed = true
-            editing = true
-            onAddress(pageUrl.ifBlank { uiAddress })
-            onEditingChange(true)
+            beginEditSelectAll()
         }
     }
 
@@ -193,9 +217,7 @@ internal fun TopAddressBar(
                         .tvFocusRing(enabled = true, shape = RoundedCornerShape(24.dp))
                         .clickable {
                             tvArmed = true
-                            editing = true
-                            onAddress(pageUrl.ifBlank { uiAddress })
-                            onEditingChange(true)
+                            beginEditSelectAll()
                         }
                         .padding(horizontal = 12.dp, vertical = 10.dp)
                 ) {
@@ -226,10 +248,11 @@ internal fun TopAddressBar(
                 }
             } else {
                 OutlinedTextField(
-                    value = displayValue,
+                    value = if (editing) fieldValue else TextFieldValue(displayValue),
                     onValueChange = {
                         editing = true
-                        onAddress(it)
+                        fieldValue = it
+                        onAddress(it.text)
                     },
                     modifier = Modifier
                         .weight(1f)
@@ -237,16 +260,12 @@ internal fun TopAddressBar(
                         .focusRequester(focusRequester)
                         .onFocusChanged { focus ->
                             if (focus.isFocused) {
-                                if (!editing) {
-                                    editing = true
-                                    onAddress(pageUrl.ifBlank { uiAddress })
-                                }
+                                // İlk dokunuş: adresi tamamen seç (Samsung/Chrome davranışı)
+                                if (!editing) beginEditSelectAll()
                             } else {
                                 editing = false
-                                if (isTv) {
-                                    tvArmed = false
-                                    keyboard?.hide()
-                                }
+                                keyboard?.hide()
+                                if (isTv) tvArmed = false
                             }
                         },
                     singleLine = true,
@@ -301,7 +320,10 @@ internal fun TopAddressBar(
                                 }
                             }
                             IconButton(onClick = {
-                                if (editing) onAddress("") else onReload()
+                                if (editing) {
+                                    fieldValue = TextFieldValue("")
+                                    onAddress("")
+                                } else onReload()
                             }) {
                                 Icon(
                                     if (editing) Icons.Default.Close else Icons.Default.Refresh,
@@ -314,28 +336,19 @@ internal fun TopAddressBar(
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                     keyboardActions = KeyboardActions(
                         onGo = {
-                            onSubmit(if (editing) uiAddress else displayValue)
-                            editing = false
-                            if (isTv) {
-                                tvArmed = false
-                                keyboard?.hide()
-                            }
+                            finishEditAndHideKeyboard(
+                                if (editing) fieldValue.text.ifBlank { uiAddress } else displayValue
+                            )
                         },
                         onSearch = {
-                            onSubmit(if (editing) uiAddress else displayValue)
-                            editing = false
-                            if (isTv) {
-                                tvArmed = false
-                                keyboard?.hide()
-                            }
+                            finishEditAndHideKeyboard(
+                                if (editing) fieldValue.text.ifBlank { uiAddress } else displayValue
+                            )
                         },
                         onDone = {
-                            onSubmit(if (editing) uiAddress else displayValue)
-                            editing = false
-                            if (isTv) {
-                                tvArmed = false
-                                keyboard?.hide()
-                            }
+                            finishEditAndHideKeyboard(
+                                if (editing) fieldValue.text.ifBlank { uiAddress } else displayValue
+                            )
                         }
                     ),
                     textStyle = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
