@@ -96,6 +96,7 @@ object PageBridgeScript {
         adHide: Boolean = true
     ): String = buildString {
         append(ssoAssist())
+        append(PrivacyGuardScript.ENABLE)
         append(VideoLazyPlayScript.enable(videoAutoplayDelayMs))
         append(VideoPlaybackScript.ENABLE)
         if (adHide) append(AdHideScript.ENABLE)

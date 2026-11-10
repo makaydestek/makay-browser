@@ -362,15 +362,17 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         downloadsMeta: Boolean
     ) {
         viewModelScope.launch {
-            if (cookies || history || downloadsMeta) {
+            // Seçime sadık temizleme — yalnız geçmiş seçilince çerez silinmez (KVKK minimizasyon)
+            if (cookies || history || downloadsMeta || cache) {
                 BrowsingDataCleaner.clearAll(
                     getApplication(),
+                    includeCookies = cookies,
                     includeHistory = history,
-                    includeDownloadsMeta = downloadsMeta
+                    includeDownloadsMeta = downloadsMeta,
+                    includeCache = cache
                 )
             }
             if (cache) BrowsingDataCleaner.clearCache(getApplication())
-            if (cookies) BrowsingDataCleaner.clearCookiesOnly()
             snack("Tarama verileri temizlendi")
         }
     }
@@ -774,15 +776,18 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun loadUrl(url: String) {
+        val cleaned = if (prefs.trackingProtection.value != TrackingProtection.OFF) {
+            UrlUtils.stripTrackingParams(url)
+        } else url
         _ui.update { state ->
             val tabs = state.tabs.map { t ->
-                if (t.id == state.activeTabId) t.copy(url = url, isLoading = true, progress = 0)
+                if (t.id == state.activeTabId) t.copy(url = cleaned, isLoading = true, progress = 0)
                 else t
             }
             state.copy(
                 tabs = tabs,
-                addressText = url,
-                pendingLoadUrl = url,
+                addressText = cleaned,
+                pendingLoadUrl = cleaned,
                 sheet = BrowserSheet.None
             )
         }
@@ -915,6 +920,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         if (!enable) {
             viewModelScope.launch(Dispatchers.IO) { db.history().clearSecret() }
             clearSecretWebData()
+            clearClipboardQuietly()
             webViewStates.clear()
             liveWebViews.clear()
             val tab = homeTab(secret = false)
@@ -930,7 +936,9 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             }
             persistSession()
         } else {
+            // Normal oturum çerezlerinin gizli moda sızmasını kes (KVKK izolasyon bandajı)
             persistSession()
+            clearSecretWebData()
             sessionStore.clear()
             webViewStates.clear()
             liveWebViews.clear()
@@ -953,6 +961,20 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             CookieManager.getInstance().removeAllCookies(null)
             CookieManager.getInstance().flush()
             WebStorage.getInstance().deleteAllData()
+        }
+    }
+
+    /** Gizli mod çıkışında panoya sızan olası kişisel veriyi temizle. */
+    private fun clearClipboardQuietly() {
+        runCatching {
+            val cm = getApplication<Application>()
+                .getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                as android.content.ClipboardManager
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                cm.clearPrimaryClip()
+            } else {
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("", ""))
+            }
         }
     }
 
@@ -1610,6 +1632,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     private fun injectPageHelpers() {
         val delayMs = prefs.videoAutoplayDelaySec.value.coerceIn(0, 5) * 1000
         val scripts = buildString {
+            append(PrivacyGuardScript.ENABLE)
             append(VideoLazyPlayScript.enable(delayMs))
             append(VideoPlaybackScript.ENABLE)
             if (prefs.trackingProtection.value != TrackingProtection.OFF) {

@@ -63,6 +63,8 @@ class VideoFullscreenController(
         view.isFocusableInTouchMode = true
         view.requestFocus()
         container = host
+        // Sistem çubuklarını BrowserApp hideBrowserChrome ile yönetir;
+        // burada da uygula (portrait FS / erken geçiş).
         enterImmersive(activity)
         onActiveChanged(true)
     }
@@ -84,7 +86,9 @@ class VideoFullscreenController(
             (view?.parent as? ViewGroup)?.removeView(view)
             (host?.parent as? ViewGroup)?.removeView(host)
         }
-        exitImmersive(activity)
+        // exitImmersive burada YOK — yatay video devam ederken status bar
+        // kısa süre açılıp kapanıyordu (Samsung’da bu flicker yok).
+        // Çubukları BrowserApp hideBrowserChrome state’i yönetir.
         activity.requestedOrientation = originalOrientation
         if (notifyWeb) {
             runCatching { cb?.onCustomViewHidden() }
@@ -222,9 +226,22 @@ class VideoFullscreenController(
         fun enterImmersive(activity: Activity) {
             val window = activity.window
             // enableEdgeToEdge ile uyum için setDecorFitsSystemWindows dokunulmaz
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val lp = window.attributes
+                lp.layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                window.attributes = lp
+            }
+            applyImmersiveFlags(window)
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+
+        /** Yalnızca bayraklar — listener yok (yeniden tetikleme flicker’ı üretmesin). */
+        private fun applyImmersiveFlags(window: android.view.Window) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 window.insetsController?.let { c ->
                     c.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+                    // Samsung: yalnızca kenardan kaydırınca geçici bar
                     c.systemBarsBehavior =
                         WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                 }
@@ -239,7 +256,6 @@ class VideoFullscreenController(
                         or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
                     )
             }
-            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
 
         fun exitImmersive(activity: Activity) {
@@ -250,11 +266,7 @@ class VideoFullscreenController(
                 )
             } else {
                 @Suppress("DEPRECATION")
-                window.decorView.systemUiVisibility = (
-                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                        or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                        or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                    )
+                window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
             }
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }

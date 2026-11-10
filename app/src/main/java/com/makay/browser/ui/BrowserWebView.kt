@@ -49,6 +49,7 @@ import com.makay.browser.browser.DownloadHelper
 import com.makay.browser.browser.MakayJsBridge
 import com.makay.browser.browser.PageBridgeScript
 import com.makay.browser.browser.SafeBrowsing
+import com.makay.browser.browser.UrlUtils
 import com.makay.browser.browser.VideoFullscreenController
 import com.makay.browser.browser.VideoLazyPlayScript
 import com.makay.browser.browser.toSiteInfo
@@ -138,7 +139,24 @@ fun BrowserWebView(
                 holder.geoOrigin = null
                 val fine = granted[Manifest.permission.ACCESS_FINE_LOCATION] == true
                 val coarse = granted[Manifest.permission.ACCESS_COARSE_LOCATION] == true
-                geoCb.invoke(geoOrigin, fine || coarse, false)
+                if (fine || coarse) {
+                    android.app.AlertDialog.Builder(activity)
+                        .setTitle("Konum izni")
+                        .setMessage(
+                            "${geoOrigin ?: "Bu site"} konumunuzu kullanmak istiyor. " +
+                                "İzin vermezseniz konum paylaşılmaz."
+                        )
+                        .setPositiveButton("İzin ver") { _, _ ->
+                            geoCb.invoke(geoOrigin, true, false)
+                        }
+                        .setNegativeButton("Reddet") { _, _ ->
+                            geoCb.invoke(geoOrigin, false, false)
+                        }
+                        .setOnCancelListener { geoCb.invoke(geoOrigin, false, false) }
+                        .show()
+                } else {
+                    geoCb.invoke(geoOrigin, false, false)
+                }
             }
         }
         holder.fileLauncher = fileLauncher
@@ -175,9 +193,9 @@ fun BrowserWebView(
             overScrollMode = View.OVER_SCROLL_NEVER
             settings.javaScriptEnabled = javascriptEnabled
             settings.domStorageEnabled = true
-            settings.databaseEnabled = true
+            settings.databaseEnabled = false
             settings.loadsImagesAutomatically = !viewModel.prefs.dataSaver.value
-            settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            settings.mixedContentMode = mixedContentModeFor(viewModel)
             settings.setSupportMultipleWindows(true)
             // SSO (Google ile giriş) window.open gerektirir; spam onCreateWindow'da elenir.
             settings.javaScriptCanOpenWindowsAutomatically = true
@@ -188,10 +206,11 @@ fun BrowserWebView(
             settings.loadWithOverviewMode = true
             settings.setGeolocationEnabled(true)
             settings.allowFileAccess = false
-            settings.allowContentAccess = true
+            settings.allowContentAccess = false
             settings.textZoom = textZoom.coerceIn(50, 200)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                settings.safeBrowsingEnabled = false // kendi SafeBrowsing katmanımız var
+                // Yerel SafeBrowsing listesi + sistem WebView koruması (Samsung tarzı katman)
+                settings.safeBrowsingEnabled = viewModel.prefs.safeBrowsing.value
             }
             CookieManager.getInstance().setAcceptCookie(true)
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, allowThirdPartyCookies(viewModel))
@@ -283,14 +302,38 @@ fun BrowserWebView(
                     origin: String?,
                     callback: GeolocationPermissions.Callback?
                 ) {
+                    val act = activity
+                    if (act == null) {
+                        callback?.invoke(origin, false, false)
+                        return
+                    }
                     val fine = ContextCompat.checkSelfPermission(
                         ctx, Manifest.permission.ACCESS_FINE_LOCATION
                     ) == PackageManager.PERMISSION_GRANTED
                     val coarse = ContextCompat.checkSelfPermission(
                         ctx, Manifest.permission.ACCESS_COARSE_LOCATION
                     ) == PackageManager.PERMISSION_GRANTED
+                    // KVKK: OS izni olsa bile site bazlı onay (Samsung Internet benzeri)
+                    fun askSite() {
+                        android.app.AlertDialog.Builder(act)
+                            .setTitle("Konum izni")
+                            .setMessage(
+                                "${origin ?: "Bu site"} konumunuzu kullanmak istiyor. " +
+                                    "İzin vermezseniz konum paylaşılmaz."
+                            )
+                            .setPositiveButton("İzin ver") { _, _ ->
+                                callback?.invoke(origin, true, false)
+                            }
+                            .setNegativeButton("Reddet") { _, _ ->
+                                callback?.invoke(origin, false, false)
+                            }
+                            .setOnCancelListener {
+                                callback?.invoke(origin, false, false)
+                            }
+                            .show()
+                    }
                     if (fine || coarse) {
-                        callback?.invoke(origin, true, false)
+                        askSite()
                     } else {
                         holder.geoCallback = callback
                         holder.geoOrigin = origin
@@ -480,11 +523,15 @@ fun BrowserWebView(
                     view: WebView?,
                     request: WebResourceRequest?
                 ): Boolean {
-                    val u = request?.url?.toString().orEmpty()
-                    if (handleNonHttpUrl(ctx, view, u)) return true
-                    if (u.startsWith("http", true) || u.startsWith("about:", true) ||
-                        u.startsWith("data:", true) || u.startsWith("blob:", true)
+                    val raw = request?.url?.toString().orEmpty()
+                    if (handleNonHttpUrl(ctx, view, raw)) return true
+                    if (raw.startsWith("http", true) || raw.startsWith("about:", true) ||
+                        raw.startsWith("data:", true) || raw.startsWith("blob:", true)
                     ) {
+                        val u = if (
+                            request?.isForMainFrame == true &&
+                            viewModel.prefs.trackingProtection.value != TrackingProtection.OFF
+                        ) UrlUtils.stripTrackingParams(raw) else raw
                         if (viewModel.prefs.safeBrowsing.value &&
                             SafeBrowsing.isDangerous(u) &&
                             !viewModel.isUnsafeAllowed(u)
@@ -492,10 +539,14 @@ fun BrowserWebView(
                             viewModel.warnUnsafeUrl(u)
                             return true
                         }
+                        if (u != raw && request?.isForMainFrame == true) {
+                            view?.loadUrl(u, privacyHeaders(viewModel))
+                            return true
+                        }
                         return false
                     }
                     return runCatching {
-                        ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u)))
+                        ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(raw)))
                         true
                     }.getOrDefault(true)
                 }
@@ -650,6 +701,7 @@ fun BrowserWebView(
             var desktop: Boolean? = null
             var blockPopups: Boolean? = null
             var thirdParty: Boolean? = null
+            var mixed: Int? = null
             var readyWv: WebView? = null
         }
     }
@@ -665,12 +717,20 @@ fun BrowserWebView(
             val wv = ensureWebView(tabId, url)
             val dataSaverOn = viewModel.prefs.dataSaver.value
             val allow3p = allowThirdPartyCookies(viewModel)
+            val mixedMode = mixedContentModeFor(viewModel)
             if (applied.js != javascriptEnabled) {
                 wv.settings.javaScriptEnabled = javascriptEnabled
                 applied.js = javascriptEnabled
             }
             wv.settings.javaScriptCanOpenWindowsAutomatically = true
             wv.settings.setSupportMultipleWindows(true)
+            if (applied.mixed != mixedMode) {
+                wv.settings.mixedContentMode = mixedMode
+                applied.mixed = mixedMode
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                wv.settings.safeBrowsingEnabled = viewModel.prefs.safeBrowsing.value
+            }
             if (applied.dataSaver != dataSaverOn) {
                 wv.settings.loadsImagesAutomatically = !dataSaverOn
                 applied.dataSaver = dataSaverOn
@@ -734,7 +794,10 @@ fun BrowserWebView(
                 viewModel.warnUnsafeUrl(target)
                 onConsumeLoad()
             } else {
-                wv.loadUrl(target)
+                val cleaned = if (viewModel.prefs.trackingProtection.value != TrackingProtection.OFF) {
+                    UrlUtils.stripTrackingParams(target)
+                } else target
+                wv.loadUrl(cleaned, privacyHeaders(viewModel))
                 onConsumeLoad()
             }
         }
@@ -1033,9 +1096,21 @@ private fun navigateBackToNonAuth(view: WebView): Boolean {
 private fun allowThirdPartyCookies(viewModel: BrowserViewModel): Boolean =
     when (viewModel.prefs.trackingProtection.value) {
         // Dengeli'de çerezler açık kalır; aksi halde Google/SSO boş beyaz sayfada kalır.
+        // OAuth popup WebView'de ayrıca true zorlanır.
         TrackingProtection.STRICT -> false
         TrackingProtection.OFF, TrackingProtection.BASIC, TrackingProtection.BALANCED -> true
     }
+
+private fun mixedContentModeFor(viewModel: BrowserViewModel): Int =
+    when (viewModel.prefs.trackingProtection.value) {
+        TrackingProtection.STRICT -> WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        else -> WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+    }
+
+/** DNT / GPC — ana navigasyonda (WebView alt istek başlıklarına sınırlı etki). */
+private fun privacyHeaders(viewModel: BrowserViewModel): Map<String, String> =
+    if (viewModel.prefs.trackingProtection.value == TrackingProtection.OFF) emptyMap()
+    else mapOf("DNT" to "1", "Sec-GPC" to "1")
 
 private const val DESKTOP_CHROME_UA =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"

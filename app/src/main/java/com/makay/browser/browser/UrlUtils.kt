@@ -78,6 +78,41 @@ object UrlUtils {
     fun isHttp(url: String): Boolean =
         url.startsWith("http://", true) || url.startsWith("https://", true)
 
+    /**
+     * KVKK / gizlilik: bilinen izleme sorgu parametrelerini kaldırır (utm, fbclid, gclid…).
+     * Ana belge navigasyonunda arka planda uygulanır; işlevsel query’lere dokunulmaz.
+     */
+    fun stripTrackingParams(url: String): String {
+        if (!isHttp(url)) return url
+        return runCatching {
+            val uri = Uri.parse(url)
+            val names = uri.queryParameterNames
+            if (names.isNullOrEmpty()) return url
+            val drop = TRACKING_QUERY_PARAMS
+            var changed = false
+            val b = uri.buildUpon().clearQuery()
+            for (name in names) {
+                if (name.lowercase(Locale.US) in drop) {
+                    changed = true
+                    continue
+                }
+                for (value in uri.getQueryParameters(name)) {
+                    b.appendQueryParameter(name, value)
+                }
+            }
+            if (!changed) url else b.build().toString()
+        }.getOrDefault(url)
+    }
+
+    private val TRACKING_QUERY_PARAMS = setOf(
+        "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "utm_id",
+        "utm_reader", "utm_name", "utm_social", "utm_social-type",
+        "fbclid", "gclid", "gbraid", "wbraid", "dclid", "msclkid",
+        "mc_cid", "mc_eid", "_hsenc", "_hsmi", "igshid", "igsh",
+        "mkt_tok", "vero_id", "yclid", "ymclid", "rb_clickid",
+        "twclid", "li_fat_id", "s_kwcid", "sscid", "gclsrc"
+    )
+
     fun translateUrl(pageUrl: String, targetLang: String = "tr"): String {
         val encoded = URLEncoder.encode(pageUrl, StandardCharsets.UTF_8.name())
         return "https://translate.google.com/translate?hl=$targetLang&sl=auto&tl=$targetLang&u=$encoded"

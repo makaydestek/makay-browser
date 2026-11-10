@@ -10,20 +10,29 @@ import kotlinx.coroutines.withContext
 
 object BrowsingDataCleaner {
 
-    suspend fun clearAll(context: Context, includeHistory: Boolean, includeDownloadsMeta: Boolean) {
+    suspend fun clearAll(
+        context: Context,
+        includeCookies: Boolean,
+        includeHistory: Boolean,
+        includeDownloadsMeta: Boolean,
+        includeCache: Boolean = false
+    ) {
         withContext(Dispatchers.Main) {
-            CookieManager.getInstance().apply {
-                removeAllCookies(null)
-                flush()
+            if (includeCookies) {
+                CookieManager.getInstance().apply {
+                    removeAllCookies(null)
+                    flush()
+                }
+                WebStorage.getInstance().deleteAllData()
             }
-            WebStorage.getInstance().deleteAllData()
-            // Geçici WebView ile önbellek temizliği
-            runCatching {
-                WebView(context.applicationContext).apply {
-                    clearCache(true)
-                    clearFormData()
-                    clearHistory()
-                    destroy()
+            if (includeCache || includeCookies) {
+                runCatching {
+                    WebView(context.applicationContext).apply {
+                        if (includeCache) clearCache(true)
+                        clearFormData()
+                        if (includeHistory) clearHistory()
+                        destroy()
+                    }
                 }
             }
         }

@@ -352,14 +352,14 @@ fun BrowserApp(viewModel: BrowserViewModel) {
         }
     }
 
-    // Native FS gelene kadar yatayda sistem çubuklarını gizle
-    DisposableEffect(landscapeVideoImmersive) {
-        val act = activity
-        if (landscapeVideoImmersive && act != null) {
+    // Samsung: yatay video / native FS süresince tek immersive oturumu.
+    // landscape → native FS geçişinde exitImmersive ÇAĞRILMAZ (status bar flicker kök nedeni buydu).
+    LaunchedEffect(hideBrowserChrome) {
+        val act = activity ?: return@LaunchedEffect
+        if (hideBrowserChrome) {
             VideoFullscreenController.enterImmersive(act)
-            onDispose { VideoFullscreenController.exitImmersive(act) }
         } else {
-            onDispose { }
+            VideoFullscreenController.exitImmersive(act)
         }
     }
 
