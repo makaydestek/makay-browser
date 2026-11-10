@@ -1604,8 +1604,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     fun reload() = _ui.update { it.copy(webReloadToken = System.currentTimeMillis(), pendingLoadUrl = activeTab()?.url) }
 
-    fun shouldBlockRequest(url: String): Boolean =
-        adBlock.shouldBlock(url, prefs.trackingProtection.value)
+    fun shouldBlockRequest(url: String, isMainFrame: Boolean = false): Boolean =
+        adBlock.shouldBlock(url, prefs.trackingProtection.value, isMainFrame)
 
     private fun injectPageHelpers() {
         val delayMs = prefs.videoAutoplayDelaySec.value.coerceIn(0, 5) * 1000

@@ -9,6 +9,7 @@ import java.util.concurrent.ConcurrentHashMap
 class AdBlockEngine(context: Context) {
 
     private val blockedHosts = ConcurrentHashMap.newKeySet<String>()
+    private val gamblingHosts = ConcurrentHashMap.newKeySet<String>()
     @Volatile var adsBlocked: Long = 0
         private set
     @Volatile var trackersBlocked: Long = 0
@@ -24,21 +25,43 @@ class AdBlockEngine(context: Context) {
                 }
             }
         }
+        runCatching {
+            context.assets.open("gambling_ad_hosts.txt").bufferedReader().useLines { lines ->
+                lines.forEach { raw ->
+                    val line = raw.trim()
+                    if (line.isEmpty() || line.startsWith("#")) return@forEach
+                    gamblingHosts.add(line.lowercase())
+                }
+            }
+        }
         ANALYTICS.forEach { blockedHosts.add(it) }
+        GAMBLING_AFFILIATE_CORE.forEach { gamblingHosts.add(it) }
     }
 
     /**
-     * Temel: yalnız çekirdek reklam ağları.
+     * Temel: yalnız çekirdek reklam ağları + bahis reklamları.
      * Dengeli: yerleşik listenin tamamı.
      * Sıkı: dengeli liste + oturum kaydı / parmak izi alan adları.
+     *
+     * @param isMainFrame true ise kullanıcı navigasyonu; bahis keyword/host engeli
+     *        yalnızca alt kaynaklarda uygulanır (bilerek siteye girişi bozmaz).
      */
-    fun shouldBlock(url: String, level: TrackingProtection): Boolean {
+    fun shouldBlock(
+        url: String,
+        level: TrackingProtection,
+        isMainFrame: Boolean = false
+    ): Boolean {
         if (level == TrackingProtection.OFF) return false
         val host = runCatching { Uri.parse(url).host?.lowercase() }.getOrNull() ?: return false
         // Google / Apple oturum açma uçları asla engellenmez
         if (isAuthHost(host)) return false
         // Sponsor / VAST / IMA video reklam yolları (tüm seviyelerde Temel+)
         if (isVideoAdRequest(url, host)) {
+            adsBlocked++
+            return true
+        }
+        // Bahis / iddaa / casino reklamları — Temel+ her seviyede öncelikli
+        if (isGamblingAdRequest(url, host, isMainFrame)) {
             adsBlocked++
             return true
         }
@@ -58,6 +81,32 @@ class AdBlockEngine(context: Context) {
         if (matches(host, VIDEO_AD_HOSTS)) return true
         val u = url.lowercase()
         return VIDEO_AD_PATH_MARKERS.any { it in u }
+    }
+
+    /**
+     * İddaa / bahis / casino reklam istekleri.
+     * Affiliate hostlar her zaman; marka/keyword eşleşmeleri yalnızca iframe/script vb. alt kaynaklarda
+     * (kullanıcının adres çubuğundan siteye girmesini bozmaz).
+     */
+    private fun isGamblingAdRequest(url: String, host: String, isMainFrame: Boolean): Boolean {
+        if (matches(host, GAMBLING_AFFILIATE_CORE)) return true
+        if (isMainFrame) return false
+        if (matches(host, gamblingHosts)) return true
+        if (hostLooksLikeGambling(host)) return true
+        val u = url.lowercase()
+        return GAMBLING_URL_MARKERS.any { it in u }
+    }
+
+    private fun hostLooksLikeGambling(host: String): Boolean {
+        // Label bazlı: "better.com" gibi yanlış pozitifleri azaltmak için
+        // yalnızca bahis markası / TR kumar kalıpları.
+        val labels = host.split('.')
+        for (label in labels) {
+            if (label in GAMBLING_HOST_LABELS) return true
+            if (GAMBLING_HOST_CONTAINS.any { it in label }) return true
+            if (GAMBLING_NUMBERED_BRAND.matches(label)) return true
+        }
+        return false
     }
 
     fun privacyReport(): Pair<Long, Long> = adsBlocked to trackersBlocked
@@ -143,6 +192,74 @@ class AdBlockEngine(context: Context) {
             "/adsystem/", "amazon-adsystem",
             "googlesyndication.com/pagead",
             "doubleclick.net/pagead"
+        )
+
+        /**
+         * Bahis affiliate / reklam ağları — ana çerçevede de engellenir
+         * (kullanıcı hedefi değil, reklam yönlendirme katmanı).
+         */
+        private val GAMBLING_AFFILIATE_CORE = setOf(
+            "reklamstore.com", "adbetnetwork.com", "adbetnet.com",
+            "artemisaffiliates.com", "fvbaffiliate.com", "winaffiliates.com",
+            "winaffiliates1.com", "vdaffiliates.com", "noxaffiliates.com",
+            "rotabetaffiliates.com", "betburdaaffiliates.com",
+            "betbooaffiliates.com", "partners.betbooaffiliates.com",
+            "superbahisaffiliates248.com", "partner.superbahisaffiliates248.com",
+            "bethub.io", "partnerx.bethub.io", "betwinnerpromo.com",
+            "vegabet.net", "hepaffiliates.com", "marsaffiliates.com",
+            "erosaffiliates.com", "ruyabet-affiliate.com",
+            "o-networkaffiliates.com",
+            "reklam.bahisanaliz.com", "reklam.bahisanaliz2.com",
+            "adbreak.net", "adhouse.pro", "theadx.com", "makroo.com",
+            "gmgreklam.com", "reklam7.com", "reklam8.net",
+            "reklamaction.com", "reklamagaci.com", "reklamatik.com",
+            "reklamnative.com", "piaads.com", "nativendo.com",
+            "clickmerkez.com", "bwcdn.xyz", "bwtsrv.com"
+        )
+
+        /** Host label tam eşleşme (tek etiket) — çıplak "bahis"/"casino" yok (haber siteleri) */
+        private val GAMBLING_HOST_LABELS = setOf(
+            "iddaa", "casibom", "casinomaxi", "meritking",
+            "jojobet", "betboo", "superbahis", "mobilbahis", "betnano",
+            "betebet", "holiganbet", "marsbahis", "matadorbet", "kralbet",
+            "sekabet", "betpas", "rombahis", "imajbet", "betcup", "betasus",
+            "betx", "bets10", "bet10", "casinoroyal", "casino-royal",
+            "axbet", "axbetb", "axbetb2", "supertotobet", "supertolobet",
+            "goldenbahis", "grandpashabet", "pusulabet", "restbet",
+            "baywin", "betpark", "betlike", "betwoon", "betturkey",
+            "casinoroyaltr", "iddaabets", "iddaabet", "canlibahis"
+        )
+
+        /** Label içinde marka / TR kumar kalıpları (genel "casino" haber domainlerini vurmaz) */
+        private val GAMBLING_HOST_CONTAINS = listOf(
+            "bahis", "iddaa", "casibom", "casinomaxi",
+            "mobilbahis", "meritking", "jojobet", "betboo", "superbahis",
+            "holiganbet", "marsbahis", "matadorbet", "kralbet", "sekabet",
+            "betpas", "rombahis", "imajbet", "betnano", "betebet",
+            "betasus", "betcup", "casinoroyal", "casino-royal",
+            "canlibahis", "canli-bahis", "slotcasino", "livecasino",
+            "casinosite", "betting-ad", "gambling-ad"
+        )
+
+        /**
+         * Dönen ayna domainleri: 9940casibom, 10001bets10, 1510bet10, m-sekabet1340
+         * Çıplak "bet" kullanılmaz (better/beta yanlış pozitifi).
+         */
+        private val GAMBLING_NUMBERED_BRAND = Regex(
+            """(?i)(?:\d+)?(?:casibom|casinomaxi|mobilbahis|meritking|jojobet|betboo|superbahis|holiganbet|marsbahis|matadorbet|kralbet|sekabet|betpas|rombahis|imajbet|betnano|betebet|betasus|betcup|bets?10|axbet|casinoroyal|bahis|casino)(?:\d+[a-z]*)?"""
+        )
+
+        /** Alt kaynak URL — yalnızca net bahis reklam / affiliate işaretleri */
+        private val GAMBLING_URL_MARKERS = listOf(
+            "casinoroyal", "casino-royal", "casino_royal",
+            "casibom", "jojobet", "mobilbahis", "meritking",
+            "superbahis", "holiganbet", "marsbahis", "matadorbet",
+            "betboo", "casinomaxi", "betnano", "betasus", "betcup",
+            "canli-bahis", "canlibahis", "kralbet", "sekabet",
+            "imajbet", "betpas", "rombahis", "iddaabets",
+            "btag=", "/go/bet", "/goto/casino",
+            "pageskin-reklam", "/a_kutu/", "kutu_iddaa",
+            "reklamstore", "adbetnetwork", "winaffiliates"
         )
 
         /** Temel seviyede kesilen reklam ağları. Analitik hostlar burada yok. */

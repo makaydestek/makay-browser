@@ -505,7 +505,7 @@ fun BrowserWebView(
                     request: WebResourceRequest?
                 ): WebResourceResponse? {
                     val u = request?.url?.toString() ?: return null
-                    if (viewModel.shouldBlockRequest(u)) {
+                    if (viewModel.shouldBlockRequest(u, request.isForMainFrame)) {
                         // Her engellemede yeni boş dizi ayırma → GC / kaydırma jank
                         return WebResourceResponse("text/plain", "utf-8", EmptyBodyStream())
                     }
