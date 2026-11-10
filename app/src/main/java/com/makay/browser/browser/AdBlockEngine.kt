@@ -5,7 +5,17 @@ import android.net.Uri
 import com.makay.browser.data.TrackingProtection
 import java.util.concurrent.ConcurrentHashMap
 
-/** Yerleşik host tabanlı reklam / izleyici engelleme */
+/**
+ * Yerleşik reklam / izleyici engelleme.
+ *
+ * uBlock Origin yaklaşımı (APK içi, uzak EasyList yok):
+ * 1) Ağ engeli — istek tarayıcıdan çıkmadan kesilir
+ * 2) Yol / desen engeli — EasyList tarzı alt kaynak kalıpları
+ * 3) Kozmetik gizleme — [AdHideScript] (ayrı)
+ * 4) Allowlist — içerik CDN / oturum yanlış pozitiflerini korur
+ *
+ * İlham: uBO varsayılan listeleri (EasyList, EasyPrivacy, Peter Lowe) + TR reklam sunucuları.
+ */
 class AdBlockEngine(context: Context) {
 
     private val blockedHosts = ConcurrentHashMap.newKeySet<String>()
@@ -16,35 +26,28 @@ class AdBlockEngine(context: Context) {
         private set
 
     init {
-        runCatching {
-            context.assets.open("adblock_hosts.txt").bufferedReader().useLines { lines ->
-                lines.forEach { raw ->
-                    val line = raw.trim()
-                    if (line.isEmpty() || line.startsWith("#")) return@forEach
-                    blockedHosts.add(line.lowercase())
-                }
-            }
-        }
-        runCatching {
-            context.assets.open("gambling_ad_hosts.txt").bufferedReader().useLines { lines ->
-                lines.forEach { raw ->
-                    val line = raw.trim()
-                    if (line.isEmpty() || line.startsWith("#")) return@forEach
-                    gamblingHosts.add(line.lowercase())
-                }
-            }
-        }
+        loadHostAsset(context, "adblock_hosts.txt", blockedHosts)
+        loadHostAsset(context, "gambling_ad_hosts.txt", gamblingHosts)
         ANALYTICS.forEach { blockedHosts.add(it) }
         GAMBLING_AFFILIATE_CORE.forEach { gamblingHosts.add(it) }
     }
 
+    private fun loadHostAsset(context: Context, name: String, into: MutableSet<String>) {
+        runCatching {
+            context.assets.open(name).bufferedReader().useLines { lines ->
+                lines.forEach { raw ->
+                    val line = raw.trim()
+                    if (line.isEmpty() || line.startsWith("#")) return@forEach
+                    into.add(line.lowercase())
+                }
+            }
+        }
+    }
+
     /**
-     * Temel: yalnız çekirdek reklam ağları + bahis reklamları.
-     * Dengeli: yerleşik listenin tamamı.
-     * Sıkı: dengeli liste + oturum kaydı / parmak izi alan adları.
-     *
-     * @param isMainFrame true ise kullanıcı navigasyonu; bahis keyword/host engeli
-     *        yalnızca alt kaynaklarda uygulanır (bilerek siteye girişi bozmaz).
+     * Temel: çekirdek reklam ağları + video + bahis.
+     * Dengeli: yerleşik listenin tamamı + yol kalıpları.
+     * Sıkı: dengeli + parmak izi / oturum kaydı alan adları.
      */
     fun shouldBlock(
         url: String,
@@ -52,30 +55,51 @@ class AdBlockEngine(context: Context) {
         isMainFrame: Boolean = false
     ): Boolean {
         if (level == TrackingProtection.OFF) return false
-        val host = runCatching { Uri.parse(url).host?.lowercase() }.getOrNull() ?: return false
-        // Google / Apple oturum açma uçları asla engellenmez
-        if (isAuthHost(host)) return false
-        // Sponsor / VAST / IMA video reklam yolları (tüm seviyelerde Temel+)
+        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+        val host = uri.host?.lowercase() ?: return false
+        if (isAllowlisted(host)) return false
+
+        // Video VAST/IMA — Temel+
         if (isVideoAdRequest(url, host)) {
             adsBlocked++
             return true
         }
-        // Bahis / iddaa / casino reklamları — Temel+ her seviyede öncelikli
+        // Bahis / iddaa / casino — Temel+
         if (isGamblingAdRequest(url, host, isMainFrame)) {
             adsBlocked++
             return true
         }
+        // EasyList tarzı yol kalıpları — yalnızca alt kaynak (ana belgeyi bozma)
+        if (!isMainFrame && level != TrackingProtection.BASIC && isPathAdRequest(url)) {
+            adsBlocked++
+            return true
+        }
+
         val hit = when (level) {
             TrackingProtection.OFF -> false
-            TrackingProtection.BASIC -> matches(host, AD_CORE) || matches(host, VIDEO_AD_HOSTS)
-            TrackingProtection.BALANCED -> matches(host, blockedHosts) || matches(host, VIDEO_AD_HOSTS)
+            TrackingProtection.BASIC ->
+                matches(host, AD_CORE) || matches(host, VIDEO_AD_HOSTS)
+            TrackingProtection.BALANCED ->
+                matches(host, blockedHosts) || matches(host, VIDEO_AD_HOSTS)
             TrackingProtection.STRICT ->
-                matches(host, blockedHosts) || matches(host, VIDEO_AD_HOSTS) || matches(host, STRICT_EXTRA)
+                matches(host, blockedHosts) || matches(host, VIDEO_AD_HOSTS) ||
+                    matches(host, STRICT_EXTRA)
         }
         if (!hit) return false
+        // Ana çerçevede yalnızca saf reklam / izleyici köklerini kes
+        // (içerik sitesi yanlışlıkla listede olsa bile gezinmeyi bozma)
+        if (isMainFrame && !isPureAdOrTrackerHost(host)) return false
+
         if (matches(host, ANALYTICS) || matches(host, STRICT_EXTRA)) trackersBlocked++ else adsBlocked++
         return true
     }
+
+    private fun isPureAdOrTrackerHost(host: String): Boolean =
+        matches(host, AD_CORE) ||
+            matches(host, VIDEO_AD_HOSTS) ||
+            matches(host, ANALYTICS) ||
+            matches(host, GAMBLING_AFFILIATE_CORE) ||
+            matches(host, STRICT_EXTRA)
 
     private fun isVideoAdRequest(url: String, host: String): Boolean {
         if (matches(host, VIDEO_AD_HOSTS)) return true
@@ -83,11 +107,13 @@ class AdBlockEngine(context: Context) {
         return VIDEO_AD_PATH_MARKERS.any { it in u }
     }
 
-    /**
-     * İddaa / bahis / casino reklam istekleri.
-     * Affiliate hostlar her zaman; marka/keyword eşleşmeleri yalnızca iframe/script vb. alt kaynaklarda
-     * (kullanıcının adres çubuğundan siteye girmesini bozmaz).
-     */
+    private fun isPathAdRequest(url: String): Boolean {
+        val u = url.lowercase()
+        // Çok kısa / belirsiz URL’lerde yanlış pozitif riskini azalt
+        if (u.length < 16) return false
+        return NETWORK_PATH_MARKERS.any { it in u }
+    }
+
     private fun isGamblingAdRequest(url: String, host: String, isMainFrame: Boolean): Boolean {
         if (matches(host, GAMBLING_AFFILIATE_CORE)) return true
         if (isMainFrame) return false
@@ -98,8 +124,6 @@ class AdBlockEngine(context: Context) {
     }
 
     private fun hostLooksLikeGambling(host: String): Boolean {
-        // Label bazlı: "better.com" gibi yanlış pozitifleri azaltmak için
-        // yalnızca bahis markası / TR kumar kalıpları.
         val labels = host.split('.')
         for (label in labels) {
             if (label in GAMBLING_HOST_LABELS) return true
@@ -116,10 +140,7 @@ class AdBlockEngine(context: Context) {
         trackersBlocked = 0
     }
 
-    /**
-     * O(alan adı derinliği) — listedeki her host için endsWith taraması YAPMAZ.
-     * Kaydırırken lazy-load isteklerinde Samsung kadar hafif kalmak için kritik.
-     */
+    /** O(alan adı derinliği) — listedeki her host için endsWith taraması yok. */
     private fun matches(host: String, set: Set<String>): Boolean {
         if (host in set) return true
         var start = 0
@@ -133,6 +154,23 @@ class AdBlockEngine(context: Context) {
     }
 
     companion object {
+        /** uBO @@ istisnaları — içerik / oturum CDN’leri asla kesilmez */
+        private fun isAllowlisted(host: String): Boolean {
+            if (isAuthHost(host)) return true
+            if (host in ALLOW_EXACT || matchesAllow(host)) return true
+            return false
+        }
+
+        private fun matchesAllow(host: String): Boolean {
+            var start = 0
+            while (true) {
+                val dot = host.indexOf('.', start)
+                if (dot < 0 || dot >= host.length - 1) return false
+                if (host.substring(dot + 1) in ALLOW_SUFFIX) return true
+                start = dot + 1
+            }
+        }
+
         private fun isAuthHost(host: String): Boolean {
             if (host == "accounts.google.com" || host.endsWith(".accounts.google.com")) return true
             if (host == "account.google.com" || host == "myaccount.google.com") return true
@@ -142,7 +180,6 @@ class AdBlockEngine(context: Context) {
             if (host == "login.live.com") return true
             if (host == "gstatic.com" || host.endsWith(".gstatic.com")) return true
             if (host == "google.com" || host.endsWith(".google.com")) {
-                // Yalnızca hesap / GSI yolları için host bazlı muafiyet: gsi alt alanları
                 if (host.startsWith("accounts.") || host.startsWith("gsi.") || host.startsWith("oauth.")) {
                     return true
                 }
@@ -150,7 +187,26 @@ class AdBlockEngine(context: Context) {
             return false
         }
 
-        /** Sponsor / pre-roll / VAST video reklam sunucuları */
+        private val ALLOW_EXACT = setOf(
+            "ytimg.com", "i.ytimg.com", "s.ytimg.com", "ggpht.com",
+            "googlevideo.com", "jnn-pa.googleapis.com",
+            "fonts.googleapis.com", "fonts.gstatic.com",
+            "maps.googleapis.com", "maps.gstatic.com",
+            "clients1.google.com", "clients2.google.com", "clients4.google.com",
+            "play.google.com", "lh3.googleusercontent.com",
+            "fbcdn.net", "scontent.xx.fbcdn.net",
+            "cdninstagram.com", "twimg.com", "abs.twimg.com",
+            "redditstatic.com", "redditmedia.com", "redd.it",
+            "tiktokcdn.com", "tiktokv.com", "musical.ly"
+        )
+
+        private val ALLOW_SUFFIX = setOf(
+            "ytimg.com", "ggpht.com", "googlevideo.com", "gstatic.com",
+            "googleusercontent.com", "fbcdn.net", "cdninstagram.com",
+            "twimg.com", "redditstatic.com", "redditmedia.com",
+            "tiktokcdn.com", "tiktokv.com", "akamaihd.net"
+        )
+
         private val VIDEO_AD_HOSTS = setOf(
             "imasdk.googleapis.com", "googleads.g.doubleclick.net",
             "googleads4.g.doubleclick.net", "googleads.g.doubleclick.net",
@@ -161,7 +217,7 @@ class AdBlockEngine(context: Context) {
             "video-ad-stats.googlesyndication.com", "partnerad.l.doubleclick.net",
             "adserver.adtech.de", "ads.stickyadstv.com", "cdn.adsafeprotected.com",
             "pixel.adsafeprotected.com", "static.adsafeprotected.com",
-            "fwmrm.net", "v.fwmrm.net", "ad.foxitsoftware.com",
+            "fwmrm.net", "v.fwmrm.net",
             "adservice.google.com", "pagead.l.doubleclick.net",
             "ads.mopub.com", "ads.yahoo.com", "ads.twitter.com",
             "an.facebook.com", "advertising.amazon.com",
@@ -170,9 +226,11 @@ class AdBlockEngine(context: Context) {
             "ads.exoclick.com", "syndication.exoclick.com",
             "cdn.adledge.com", "engine.adzerk.net",
             "servedby.flashtalking.com", "cdn.flashtalking.com",
-            "adserver.ctasnet.com", "ads.stickyadstv.com",
+            "adserver.ctasnet.com",
             "wrappers.moatads.com", "js.moatads.com",
-            "btloader.com", "api.btloader.com"
+            "btloader.com", "api.btloader.com",
+            "connatix.com", "cds.connatix.com", "vidoomy.com",
+            "aniview.com", "playwire.com", "primis.tech"
         )
 
         private val VIDEO_AD_PATH_MARKERS = listOf(
@@ -180,14 +238,14 @@ class AdBlockEngine(context: Context) {
             "/vast/", "/vmap/", "vast.xml", "vmap.xml",
             "/ima3.js", "/ima3_debug.js", "/imasdk/",
             "/ad_status.js", "/activeview", "/sponsorship/",
-            "/sponsor/", "ad_type=video", "output=xml_vast",
+            "ad_type=video", "output=xml_vast",
             "/video_ads_", "/get_video_info?adformat", "adformat=",
             "iu_parts=", "/gampad/", "/adunit/",
             "doubleclick.net/gampad", "/ads?ad_type",
             "/api/stats/ads", "/ptracking", "/pagead/adview",
             "/pagead/conversion", "/pagead/gen_204",
             "get_midroll_", "/ad_break", "/adbreak/",
-            "yt_ad", "ad_unit", "/videoplayback/ad",
+            "yt_ad", "/videoplayback/ad",
             "innovid.com", "spotxchange.com", "teads.tv",
             "/adsystem/", "amazon-adsystem",
             "googlesyndication.com/pagead",
@@ -195,9 +253,30 @@ class AdBlockEngine(context: Context) {
         )
 
         /**
-         * Bahis affiliate / reklam ağları — ana çerçevede de engellenir
-         * (kullanıcı hedefi değil, reklam yönlendirme katmanı).
+         * EasyList general_block tarzı yol kalıpları (yalnızca alt kaynak).
+         * Bilinçli olarak dar tutuldu — `/ads/` gibi geniş kalıplar yok.
          */
+        private val NETWORK_PATH_MARKERS = listOf(
+            "adsbygoogle", "/pagead/", "/pagead2/",
+            "/js/ads.js", "/js/ads.min.js", "/ads.js?", "/ad.js?",
+            "/banner.js", "/banner.min.js",
+            "/popunder", "popunder.js", "/smartpop/",
+            "/ad-manager/", "/ads-manager/",
+            "/gpt.js", "/gpt/pubads", "/pubads_",
+            "googlesyndication", "googleadservices",
+            "doubleclick.net", "amazon-adsystem",
+            "/adserver/", "/ad-server/",
+            "/sponsor.js", "/sponsored.js",
+            "/prebid", "/hb.js", "/headerbidding",
+            "adservice.google", "/pagead/js/",
+            "/video_ads_", "/get_midroll",
+            "taboola.com", "outbrain.com", "mgid.com",
+            "revcontent.com", "contentad.net",
+            "exoclick.com", "juicyads.com", "propellerads",
+            "popads.net", "popcash.net", "adsterra",
+            "/a_kutu/", "pageskin-reklam"
+        )
+
         private val GAMBLING_AFFILIATE_CORE = setOf(
             "reklamstore.com", "adbetnetwork.com", "adbetnet.com",
             "artemisaffiliates.com", "fvbaffiliate.com", "winaffiliates.com",
@@ -217,7 +296,6 @@ class AdBlockEngine(context: Context) {
             "clickmerkez.com", "bwcdn.xyz", "bwtsrv.com"
         )
 
-        /** Host label tam eşleşme (tek etiket) — çıplak "bahis"/"casino" yok (haber siteleri) */
         private val GAMBLING_HOST_LABELS = setOf(
             "iddaa", "casibom", "casinomaxi", "meritking",
             "jojobet", "betboo", "superbahis", "mobilbahis", "betnano",
@@ -230,7 +308,6 @@ class AdBlockEngine(context: Context) {
             "casinoroyaltr", "iddaabets", "iddaabet", "canlibahis"
         )
 
-        /** Label içinde marka / TR kumar kalıpları (genel "casino" haber domainlerini vurmaz) */
         private val GAMBLING_HOST_CONTAINS = listOf(
             "bahis", "iddaa", "casibom", "casinomaxi",
             "mobilbahis", "meritking", "jojobet", "betboo", "superbahis",
@@ -241,15 +318,10 @@ class AdBlockEngine(context: Context) {
             "casinosite", "betting-ad", "gambling-ad"
         )
 
-        /**
-         * Dönen ayna domainleri: 9940casibom, 10001bets10, 1510bet10, m-sekabet1340
-         * Çıplak "bet" kullanılmaz (better/beta yanlış pozitifi).
-         */
         private val GAMBLING_NUMBERED_BRAND = Regex(
             """(?i)(?:\d+)?(?:casibom|casinomaxi|mobilbahis|meritking|jojobet|betboo|superbahis|holiganbet|marsbahis|matadorbet|kralbet|sekabet|betpas|rombahis|imajbet|betnano|betebet|betasus|betcup|bets?10|axbet|casinoroyal|bahis|casino)(?:\d+[a-z]*)?"""
         )
 
-        /** Alt kaynak URL — yalnızca net bahis reklam / affiliate işaretleri */
         private val GAMBLING_URL_MARKERS = listOf(
             "casinoroyal", "casino-royal", "casino_royal",
             "casibom", "jojobet", "mobilbahis", "meritking",
@@ -262,7 +334,6 @@ class AdBlockEngine(context: Context) {
             "reklamstore", "adbetnetwork", "winaffiliates"
         )
 
-        /** Temel seviyede kesilen reklam ağları. Analitik hostlar burada yok. */
         private val AD_CORE = setOf(
             "doubleclick.net", "googleadservices.com", "googlesyndication.com",
             "adservice.google.com", "ads.yahoo.com", "adnxs.com", "advertising.com",
@@ -271,7 +342,9 @@ class AdBlockEngine(context: Context) {
             "ads-twitter.com", "ads.linkedin.com", "popads.net", "popcash.net",
             "adsterra.com", "fastclick.net", "serving-sys.com", "admob.com",
             "moatads.com", "adsafeprotected.com", "casalemedia.com", "bidswitch.net",
-            "smartadserver.com", "adform.net"
+            "smartadserver.com", "adform.net", "mgid.com", "revcontent.com",
+            "exoclick.com", "juicyads.com", "propellerads.com", "media.net",
+            "teads.tv", "connatix.com", "pixad.com.tr", "reklamstore.com"
         ) + VIDEO_AD_HOSTS
 
         private val ANALYTICS = setOf(
@@ -282,7 +355,6 @@ class AdBlockEngine(context: Context) {
             "mouseflow.com", "crazyegg.com"
         )
 
-        /** Yalnızca Sıkı seviyede. Ziyaret edilen sitelerin kendisi değil. */
         private val STRICT_EXTRA = setOf(
             "fingerprintjs.com", "fpjs.io", "fingerprint.com", "api.fpjs.io",
             "logrocket.com", "lr-in.com", "inspectlet.com", "luckyorange.com",

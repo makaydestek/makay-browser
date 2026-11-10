@@ -1,10 +1,8 @@
 package com.makay.browser.browser
 
 /**
- * Sayfa içi sponsor / reklam video engeli (Samsung-benzeri agresif skip).
- * Not: Skip düğmesini gizlememek için `.ytp-ad-module` CSS ile kapatılmaz;
- * bunun yerine seek + skip tıklama kullanılır.
- * Bahis / iddaa / casino reklamları: iframe + marka domain bağlantıları + reklam kutuları.
+ * Kozmetik + video skip katmanı (uBlock Origin: network first, cosmetic second).
+ * Ağda kesilemeyen yer tutucuları / native sponsorları gizler; düşük CSS kuralı sayısı.
  */
 object AdHideScript {
     const val ENABLE = """
@@ -12,24 +10,43 @@ object AdHideScript {
   if (window.__makayAdHide) return;
   window.__makayAdHide = true;
   var CSS = [
+    /* --- Google / programatik --- */
     'iframe[src*="doubleclick"]','iframe[src*="googlesyndication"]','iframe[src*="pagead"]',
     'iframe[src*="imasdk"]','iframe[id*="google_ads"]','iframe[name*="google_ads"]',
     'div[id*="google_ads"]','div[class*="google-auto-placed"]',
-    'div[class*="adsbygoogle"]','ins.adsbygoogle',
-    'div[data-ad-client]','div[data-google-query-id]',
+    'div[class*="adsbygoogle"]','ins.adsbygoogle','ins[data-ad-client]',
+    'div[data-ad-client]','div[data-google-query-id]','div[data-ad-slot]',
+    'div[id^="div-gpt-ad"]','div[id^="google_ads_iframe"]',
+    /* --- EasyList tarzı genel sınıflar (dar tutuldu) --- */
+    '.ad-banner','.ad-box','.ad-container','.ad-content','.ad-wrapper',
+    '.ad-slot','.ad-unit','.adunit','.ad_unit','.ad-placeholder',
+    '.adsbox','.adsbygoogle','.advert','.advertisement','.advertising',
+    '.sponsored','.sponsored-content','.SponsoredContent','.is-sponsored',
+    '[class^="ad-"][class*="banner"]','[class*=" ad-banner"]',
     'div[class*="sponsored-content"]','div[class*="SponsoredContent"]',
+    'aside[class*="advert"]','aside[id*="advert"]',
+    /* --- Taboola / Outbrain / native --- */
     'div[id*="taboola"]','div[id*="outbrain"]','div[class*="taboola"]',
-    'div[class*="outbrain"]','div[class*="ad-container"]',
+    'div[class*="outbrain"]','div[class*="rc-cta"]','div[class*="trc_"]',
+    'div[data-widget-id*="taboola"]','div[id*="mgid"]','div[class*="mgbox"]',
+    'div[class*="revcontent"]','div[id*="revcontent"]',
+    /* --- Video / pre-roll kutuları --- */
     'div[class*="video-ad-container"]','div[class*="preroll-ad"]',
+    'div[class*="ad-container"]',
+    /* --- YouTube --- */
     'ytd-ad-slot-renderer','ytd-player-legacy-desktop-watch-ads-renderer',
     'ytd-in-feed-ad-layout-renderer','ytd-action-companion-ad-renderer',
     'ytd-display-ad-renderer','ytd-promoted-sparkles-web-renderer',
+    'ytd-promoted-video-renderer','ytd-ad-slot-renderer',
     'ytd-engagement-panel-section-list-renderer[target-id="engagement-panel-ads"]',
     '.ytp-ad-overlay-container','.ytp-ad-image-overlay','.ytp-ad-text-overlay',
     '.ytp-ad-progress-list',
     'div[aria-label*="Reklam"]','div[aria-label*="Advertisement"]',
-    'div[aria-label*="Sponsored"]',
-    /* Bahis / iddaa / casino — iframe ve marka reklamları */
+    'div[aria-label*="Sponsored"]','div[aria-label*="Sponsorlu"]',
+    /* --- Push / overlay spam --- */
+    'div[class*="push-notification"]','div[id*="onesignal"]',
+    'div[class*="onesignal"]','div[class*="webpush"]',
+    /* --- Bahis / iddaa / casino iframe + marka --- */
     'iframe[src*="bahis"]','iframe[src*="casino"]','iframe[src*="iddaa"]',
     'iframe[src*="casibom"]','iframe[src*="betx"]','iframe[src*="jojobet"]',
     'iframe[src*="mobilbahis"]','iframe[src*="meritking"]','iframe[src*="casinomaxi"]',
@@ -68,6 +85,19 @@ object AdHideScript {
       wrap.style.setProperty('display', 'none', 'important');
     }
   }
+  function collapseBlockedFrames(){
+    try {
+      var iframes = document.querySelectorAll('iframe');
+      for (var i = 0; i < iframes.length; i++) {
+        var f = iframes[i];
+        var src = (f.getAttribute('src') || '').toLowerCase();
+        if (!src) continue;
+        if (/doubleclick|googlesyndication|pagead|imasdk|taboola|outbrain|mgid|exoclick|juicyads|propeller|popads|adsterra|reklamstore|bahis|casino|iddaa|casibom|betx|jojobet/.test(src)) {
+          hideEl(f);
+        }
+      }
+    } catch (e) {}
+  }
   function hideGamblingBanners(){
     try {
       var nodes = document.querySelectorAll('a[href], iframe[src], img[src], img[data-src]');
@@ -76,7 +106,6 @@ object AdHideScript {
         var href = (el.getAttribute('href') || el.getAttribute('src') || el.getAttribute('data-src') || '');
         if (GAMBLING_HREF.test(href)) hideEl(el);
       }
-      /* Reklam kutularında "Casino Royal / İddaa / Bahis" metinli native sponsorlar */
       var boxes = document.querySelectorAll('[class*="ad"],[id*="ad"],[class*="banner"],[id*="banner"],[class*="sponsor"],[class*="promo"],ins.adsbygoogle');
       for (var j = 0; j < boxes.length; j++) {
         var box = boxes[j];
@@ -90,8 +119,11 @@ object AdHideScript {
     } catch (e) {}
   }
   inject();
+  collapseBlockedFrames();
   hideGamblingBanners();
-  document.addEventListener('DOMContentLoaded', function(){ inject(); hideGamblingBanners(); }, {once:true});
+  document.addEventListener('DOMContentLoaded', function(){
+    inject(); collapseBlockedFrames(); hideGamblingBanners();
+  }, {once:true});
 
   function clickAll(sel){
     var nodes = document.querySelectorAll(sel);
@@ -103,6 +135,7 @@ object AdHideScript {
   function trySkip(){
     try {
       inject();
+      collapseBlockedFrames();
       hideGamblingBanners();
       clickAll([
         '.ytp-ad-skip-button','.ytp-ad-skip-button-modern','.ytp-skip-ad-button',
@@ -131,7 +164,6 @@ object AdHideScript {
       }
       if (!v) return;
       try { v.muted = true; } catch(e){}
-      // Kısa pre-roll/mid-roll: sona sar → içerik videosuna geç
       if (v.duration && isFinite(v.duration) && v.duration > 0 && v.duration < 180) {
         try {
           if (v.currentTime < v.duration - 0.15) v.currentTime = Math.max(0, v.duration - 0.05);
