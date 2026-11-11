@@ -1629,6 +1629,12 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun shouldBlockRequest(url: String, isMainFrame: Boolean = false): Boolean =
         adBlock.shouldBlock(url, prefs.trackingProtection.value, isMainFrame)
 
+    /** Popup / yeni pencere CTA'ları için: bahis–iddaa reklam adresi mi? */
+    fun isGamblingAdUrl(url: String): Boolean =
+        prefs.trackingProtection.value != TrackingProtection.OFF && adBlock.isGamblingAdUrl(url)
+
+    fun reportGamblingAdBlocked() = snack("Bahis / iddaa reklamı engellendi")
+
     private fun injectPageHelpers() {
         val delayMs = prefs.videoAutoplayDelaySec.value.coerceIn(0, 5) * 1000
         val scripts = buildString {

@@ -123,6 +123,22 @@ class AdBlockEngine(context: Context) {
         return GAMBLING_URL_MARKERS.any { it in u }
     }
 
+    /**
+     * Bahis / iddaa / casino reklam açılış adresi mi?
+     * Popup (window.open) ve çerçeve yönlendirmelerini kesmek için kullanılır;
+     * adres çubuğundan yapılan bilinçli ziyaretler etkilenmez.
+     */
+    fun isGamblingAdUrl(url: String): Boolean {
+        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+        val host = uri.host?.lowercase() ?: return false
+        if (isAllowlisted(host)) return false
+        if (matches(host, GAMBLING_AFFILIATE_CORE)) return true
+        if (matches(host, gamblingHosts)) return true
+        if (hostLooksLikeGambling(host)) return true
+        val u = url.lowercase()
+        return GAMBLING_URL_MARKERS.any { it in u }
+    }
+
     private fun hostLooksLikeGambling(host: String): Boolean {
         val labels = host.split('.')
         for (label in labels) {
@@ -230,7 +246,26 @@ class AdBlockEngine(context: Context) {
             "wrappers.moatads.com", "js.moatads.com",
             "btloader.com", "api.btloader.com",
             "connatix.com", "cds.connatix.com", "vidoomy.com",
-            "aniview.com", "playwire.com", "primis.tech"
+            "aniview.com", "playwire.com", "primis.tech",
+            // 2026-11: video reklam sunucuları / SSP / ad pod
+            "springserve.com", "vid.springserve.com", "cdn.springserve.com",
+            "tremorhub.com", "tremorvideo.com", "cdn.tremorhub.com",
+            "telaria.com", "ads.telaria.com",
+            "triplelift.com", "tlx.3lift.com", "3lift.com",
+            "loopme.me", "smaato.net", "sascdn.com", "sekindo.com",
+            "adtelligent.com", "rtbhouse.com", "flix360.com",
+            "optidigital.com", "adnami.io", "vidora.com",
+            "sharethrough.com", "unruly.io", "yieldmo.com",
+            "districtm.io", "beachfront.com", "fyber.com",
+            "spotx.tv", "innovid.com", "adsrvr.org", "criteo.com",
+            "criteo.net", "smartadserver.com", "teads.tv",
+            "pubmatic.com", "rubiconproject.com", "openx.net",
+            "advertising.com", "adform.net", "casalemedia.com",
+            "bidswitch.net",
+            "video-ad-stats.googlesyndication.com",
+            "static.criteo.net", "gum.criteo.com", "sslwidget.criteo.com",
+            "hb.adscale.de", "ads.adscale.de", "adscale.de",
+            "1rx.io", "rmxd.io", "nrich.ai", "adlooxtracking.com"
         )
 
         private val VIDEO_AD_PATH_MARKERS = listOf(
@@ -249,7 +284,13 @@ class AdBlockEngine(context: Context) {
             "innovid.com", "spotxchange.com", "teads.tv",
             "/adsystem/", "amazon-adsystem",
             "googlesyndication.com/pagead",
-            "doubleclick.net/pagead"
+            "doubleclick.net/pagead",
+            // 2026-11: sunucu tarafı reklam ekleme (SSAI) / ad pod işaretleri
+            "/ssai/", "ssai=", "adpod", "ad-pod", "ad_pod",
+            "correlator=", "cust_params=", "output=vast", "output=vmap",
+            "ima_sdk", "google_ima", "ad_rule=", "adschedule",
+            "videoplayback?ad", "&adformat=", "ad_type=preroll",
+            "ad_type=midroll", "ad_type=overlay"
         )
 
         /**
@@ -293,7 +334,19 @@ class AdBlockEngine(context: Context) {
             "gmgreklam.com", "reklam7.com", "reklam8.net",
             "reklamaction.com", "reklamagaci.com", "reklamatik.com",
             "reklamnative.com", "piaads.com", "nativendo.com",
-            "clickmerkez.com", "bwcdn.xyz", "bwtsrv.com"
+            "clickmerkez.com", "bwcdn.xyz", "bwtsrv.com",
+            // 2026-11: TR bahis affiliate / izleme ağları
+            "hugobetaffiliates.com", "hugobet-affiliate.com",
+            "hugobetaffiliate.com", "hugobetpartners.com",
+            "betssongroupaffiliates.com", "betssonaffiliates.com",
+            "bet365affiliates.com", "betwaypartners.com",
+            "unibetaffiliates.com", "pokerstarspartners.com",
+            "leovegas-partners.com", "williamhillaffiliates.com",
+            "1xbetpartners.com", "melbetpartners.com", "mostbetpartners.com",
+            "22betpartners.com", "pin-up-partners.com", "vavadapartners.com",
+            "joycasino-partners.com", "kindredaffiliates.com",
+            "affiliates.nesine.com", "affiliates.bilyoner.com",
+            "scorbet12.com"
         )
 
         private val GAMBLING_HOST_LABELS = setOf(
@@ -305,7 +358,30 @@ class AdBlockEngine(context: Context) {
             "axbet", "axbetb", "axbetb2", "supertotobet", "supertolobet",
             "goldenbahis", "grandpashabet", "pusulabet", "restbet",
             "baywin", "betpark", "betlike", "betwoon", "betturkey",
-            "casinoroyaltr", "iddaabets", "iddaabet", "canlibahis"
+            "casinoroyaltr", "iddaabets", "iddaabet", "canlibahis",
+            // 2026-11: video sponsor reklamlarında sık görülen markalar
+            "hugobet", "betkom", "betist", "betcio", "betonbet", "betpuan",
+            "betticket", "betkolik", "betorder", "betzula", "betibom",
+            "betkanyon", "betsaddy", "betmarino", "betrikobet", "betsul",
+            "betvakti", "betzmark", "birebin", "colbet", "dinamobet",
+            "dumanbet", "efesbet", "forzabet", "galabet", "gbett",
+            "gocasino", "gorilbet", "hiltonbet", "imperyalbet", "jetbahis",
+            "jupiterbet", "kalebet", "kelbet", "kulisbet", "ladesbet",
+            "limanbet", "lordcasino", "lunabet", "mariobet", "matbet",
+            "mavibet", "mekabet", "melbet", "milbet", "mislibet", "mrking",
+            "mrortiz", "nakitbahis", "onwin", "oslobet", "otobet",
+            "paribahis", "parisbahis", "perabet", "piabet", "pinbahis",
+            "piramitbet", "portbet", "privebet", "probahis", "pumabet",
+            "raksbet", "rexbet", "rivalobet", "romabet", "roxbet",
+            "royalbet", "safirbet", "sahabet", "setrabet", "showbet",
+            "slotbar", "sportbet", "sportotobet", "superbetin",
+            "tarafbet", "tempobet", "timebet", "tipobet", "torabet",
+            "totobet", "trbet", "trendbet", "tulipbet", "ultrabet",
+            "vdcasino", "venusbet", "verabet", "vertabet", "victorbet",
+            "vizebet", "vodobet", "yakabet", "yildizbet", "yobet",
+            "yuubet", "zaferbet", "zeybett", "betsson", "vavada",
+            "joycasino", "1xbet", "mostbet", "nesine", "bilyoner",
+            "misli", "tuttur"
         )
 
         private val GAMBLING_HOST_CONTAINS = listOf(
@@ -315,11 +391,30 @@ class AdBlockEngine(context: Context) {
             "betpas", "rombahis", "imajbet", "betnano", "betebet",
             "betasus", "betcup", "casinoroyal", "casino-royal",
             "canlibahis", "canli-bahis", "slotcasino", "livecasino",
-            "casinosite", "betting-ad", "gambling-ad"
+            "casinosite", "betting-ad", "gambling-ad",
+            // 2026-11
+            "hugobet", "pusulabet", "grandpashabet", "goldenbahis",
+            "restbet", "baywin", "betpark", "betlike", "betwoon",
+            "betturkey", "betkanyon", "betsaddy", "betticket", "betkolik",
+            "betorder", "betzula", "betibom", "betkom", "betist", "betcio",
+            "betmarino", "betonbet", "betpuan", "betrikobet", "betsul",
+            "betvakti", "betzmark", "birebin", "dinamobet", "nakitbahis",
+            "perabet", "tipobet", "mariobet", "matbet", "tempobet",
+            "timebet", "superbetin", "supertotobet", "sportotobet",
+            "totobet", "vdcasino", "venusbet", "onwin", "piabet",
+            "pinbahis", "sahabet", "safirbet", "setrabet", "showbet",
+            "lunabet", "limanbet", "kalebet", "kulisbet", "lordcasino",
+            "mrking", "paribahis", "piramitbet", "privebet", "probahis",
+            "pumabet", "raksbet", "rexbet", "romabet", "roxbet",
+            "royalbet", "slotbar", "tarafbet", "tulipbet", "ultrabet",
+            "verabet", "vertabet", "victorbet", "vizebet", "vodobet",
+            "yakabet", "yildizbet", "yuubet", "zaferbet", "zeybett",
+            "melbet", "1xbet", "mostbet", "betsson", "vavada",
+            "joycasino", "nesine", "bilyoner", "mislibet", "tuttur"
         )
 
         private val GAMBLING_NUMBERED_BRAND = Regex(
-            """(?i)(?:\d+)?(?:casibom|casinomaxi|mobilbahis|meritking|jojobet|betboo|superbahis|holiganbet|marsbahis|matadorbet|kralbet|sekabet|betpas|rombahis|imajbet|betnano|betebet|betasus|betcup|bets?10|axbet|casinoroyal|bahis|casino)(?:\d+[a-z]*)?"""
+            """(?i)(?:\d+)?(?:casibom|casinomaxi|mobilbahis|meritking|jojobet|betboo|superbahis|holiganbet|marsbahis|matadorbet|kralbet|sekabet|betpas|rombahis|imajbet|betnano|betebet|betasus|betcup|bets?10|axbet|casinoroyal|bahis|casino|hugobet|pusulabet|grandpashabet|goldenbahis|restbet|baywin|betpark|betlike|betwoon|betturkey|betkanyon|betsaddy|betticket|betkolik|betorder|betzula|betibom|betkom|betist|betcio|betonbet|betpuan|betrikobet|betsul|betvakti|birebin|dinamobet|nakitbahis|perabet|tipobet|mariobet|matbet|tempobet|timebet|superbetin|supertotobet|sportotobet|totobet|trbet|vdcasino|venusbet|onwin|piabet|pinbahis|sahabet|safirbet|setrabet|showbet|lunabet|limanbet|kalebet|kulisbet|lordcasino|mrking|paribahis|piramitbet|privebet|probahis|pumabet|raksbet|rexbet|romabet|roxbet|royalbet|slotbar|tarafbet|torabet|trendbet|tulipbet|ultrabet|verabet|vertabet|victorbet|vizebet|vodobet|yakabet|yildizbet|yobet|yuubet|zaferbet|zeybett|melbet|1xbet|mostbet|betsson|vavada|joycasino|nesine|bilyoner|misli|tuttur|oley)(?:\d+[a-z]*)?"""
         )
 
         private val GAMBLING_URL_MARKERS = listOf(
@@ -331,7 +426,32 @@ class AdBlockEngine(context: Context) {
             "imajbet", "betpas", "rombahis", "iddaabets",
             "btag=", "/go/bet", "/goto/casino",
             "pageskin-reklam", "/a_kutu/", "kutu_iddaa",
-            "reklamstore", "adbetnetwork", "winaffiliates"
+            "reklamstore", "adbetnetwork", "winaffiliates",
+            // 2026-11: sponsor video / banner hedef adresleri
+            "hugobet", "pusulabet", "grandpashabet", "goldenbahis",
+            "restbet", "baywin", "betpark", "betlike", "betwoon",
+            "betturkey", "betkanyon", "betticket", "betkolik", "betorder",
+            "betzula", "betibom", "betkom", "betist", "betcio",
+            "betonbet", "betpuan", "betrikobet", "betsul", "betvakti",
+            "birebin", "dinamobet", "nakitbahis", "perabet", "tipobet",
+            "mariobet", "matbet", "tempobet", "timebet", "superbetin",
+            "supertotobet", "sportotobet", "totobet", "vdcasino",
+            "venusbet", "onwin", "piabet", "pinbahis", "sahabet",
+            "safirbet", "setrabet", "showbet", "lunabet", "limanbet",
+            "kalebet", "kulisbet", "lordcasino", "mrking", "paribahis",
+            "piramitbet", "privebet", "probahis", "pumabet", "raksbet",
+            "rexbet", "romabet", "roxbet", "royalbet", "slotbar",
+            "tarafbet", "tulipbet", "ultrabet", "verabet", "vertabet",
+            "victorbet", "vizebet", "vodobet", "yakabet", "yildizbet",
+            "yuubet", "zaferbet", "zeybett", "melbet", "1xbet",
+            "mostbet", "betsson", "vavada", "joycasino", "nesine",
+            "bilyoner", "misli.com", "tuttur", "oley.com",
+            // Kampanya / bonus kalıpları (reklam yaratıcıları)
+            "hosgeldin", "hos-geldin", "hoşgeldin", "welcomebonus",
+            "welcome_bonus", "sporbonus", "spor-bonus", "sportbonus",
+            "freebet", "free-bet", "denemebonusu", "deneme-bonusu",
+            "cevrimsiz", "çevrimsiz", "casinobonusu", "casino-bonus",
+            "bonus450", "450bonus", "bonus_450"
         )
 
         private val AD_CORE = setOf(

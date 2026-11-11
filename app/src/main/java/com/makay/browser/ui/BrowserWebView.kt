@@ -442,6 +442,11 @@ fun BrowserWebView(
                             private fun handleNav(u: String): Boolean {
                                 if (u.isBlank()) return false
                                 if (u.startsWith("about:", true) && !authStarted) return false
+                                // Sponsor video / banner CTA'sı yeni pencere açıyorsa kes
+                                if (viewModel.isGamblingAdUrl(u)) {
+                                    viewModel.reportGamblingAdBlocked()
+                                    return true
+                                }
                                 if (BrowserOauthFlow.isAuthOrAccountUrl(u)) {
                                     authStarted = true
                                     return false

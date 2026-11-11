@@ -19,11 +19,11 @@ enum class TrackingProtection(val label: String, val summary: String) {
     OFF("Kapalı", "Engelleme yok. Üçüncü taraf çerezler açık."),
     BASIC(
         "Temel",
-        "Reklam ağları ve sponsor/VAST video reklam istekleri engellenir. Çerezler açık."
+        "Reklam ağları, bahis/iddaa sponsor videoları ve VAST video reklam istekleri engellenir. Çerezler açık."
     ),
     BALANCED(
         "Dengeli",
-        "Reklam, izleyici, VAST/IMA sponsor ve YouTube pre-roll atlanır. Google vb. oturum açma için üçüncü taraf çerezler açık."
+        "Reklam, izleyici, bahis/iddaa sponsor banner-video ve VAST/IMA pre-roll reklamları engellenir/atlanır. Google vb. oturum açma için üçüncü taraf çerezler açık."
     ),
     STRICT(
         "Sıkı",

@@ -3,6 +3,9 @@ package com.makay.browser.browser
 /**
  * Kozmetik + video skip katmanı (uBlock Origin: network first, cosmetic second).
  * Ağda kesilemeyen yer tutucuları / native sponsorları gizler; düşük CSS kuralı sayısı.
+ *
+ * 2026-11: Bahis / iddaa / casino sponsor videoları (ör. HugoBet) için
+ * marka + kampanya metni tabanlı kapsayıcı gizleme ve genişletilmiş atla düğmeleri.
  */
 object AdHideScript {
     const val ENABLE = """
@@ -32,7 +35,9 @@ object AdHideScript {
     'div[class*="revcontent"]','div[id*="revcontent"]',
     /* --- Video / pre-roll kutuları --- */
     'div[class*="video-ad-container"]','div[class*="preroll-ad"]',
-    'div[class*="ad-container"]',
+    'div[class*="ad-container"]','div[class*="midroll"]','div[class*="pre-roll"]',
+    'div[class*="video-ads"]','div[id*="video-ads"]','div[class*="ima-ad"]',
+    'div[class*="ads-player"]','div[class*="player-ads"]',
     /* --- YouTube --- */
     'ytd-ad-slot-renderer','ytd-player-legacy-desktop-watch-ads-renderer',
     'ytd-in-feed-ad-layout-renderer','ytd-action-companion-ad-renderer',
@@ -40,7 +45,8 @@ object AdHideScript {
     'ytd-promoted-video-renderer','ytd-ad-slot-renderer',
     'ytd-engagement-panel-section-list-renderer[target-id="engagement-panel-ads"]',
     '.ytp-ad-overlay-container','.ytp-ad-image-overlay','.ytp-ad-text-overlay',
-    '.ytp-ad-progress-list',
+    '.ytp-ad-progress-list','.ytp-ad-player-overlay-layout',
+    '.ytp-ad-player-overlay','.ytp-ad-survey','.ytp-ad-action-interstitial',
     'div[aria-label*="Reklam"]','div[aria-label*="Advertisement"]',
     'div[aria-label*="Sponsored"]','div[aria-label*="Sponsorlu"]',
     /* --- Push / overlay spam --- */
@@ -54,6 +60,18 @@ object AdHideScript {
     'iframe[src*="marsbahis"]','iframe[src*="matadorbet"]','iframe[src*="kralbet"]',
     'iframe[src*="reklamstore"]','iframe[src*="adbetnetwork"]','iframe[src*="bethub"]',
     'iframe[src*="casinoroyal"]','iframe[src*="casino-royal"]','iframe[src*="bets10"]',
+    'iframe[src*="hugobet"]','iframe[src*="pusulabet"]','iframe[src*="grandpashabet"]',
+    'iframe[src*="goldenbahis"]','iframe[src*="restbet"]','iframe[src*="baywin"]',
+    'iframe[src*="betpark"]','iframe[src*="betlike"]','iframe[src*="betturkey"]',
+    'iframe[src*="melbet"]','iframe[src*="perabet"]','iframe[src*="tipobet"]',
+    'iframe[src*="mariobet"]','iframe[src*="matbet"]','iframe[src*="tempobet"]',
+    'iframe[src*="timebet"]','iframe[src*="superbetin"]','iframe[src*="supertotobet"]',
+    'iframe[src*="sportotobet"]','iframe[src*="totobet"]','iframe[src*="vdcasino"]',
+    'iframe[src*="venusbet"]','iframe[src*="piabet"]','iframe[src*="sahabet"]',
+    'iframe[src*="setrabet"]','iframe[src*="lunabet"]','iframe[src*="limanbet"]',
+    'iframe[src*="lordcasino"]','iframe[src*="royalbet"]','iframe[src*="ultrabet"]',
+    'iframe[src*="vodobet"]','iframe[src*="yildizbet"]','iframe[src*="nesine"]',
+    'iframe[src*="bilyoner"]','iframe[src*="tuttur"]',
     'a[href*="casinoroyal"]','a[href*="casino-royal"]','a[href*="casibom"]',
     'a[href*="betx."]','a[href*="//betx"]','a[href*="jojobet"]',
     'a[href*="mobilbahis"]','a[href*="meritking"]','a[href*="casinomaxi"]',
@@ -62,28 +80,65 @@ object AdHideScript {
     'a[href*="matadorbet"]','a[href*="kralbet"]','a[href*="sekabet"]','a[href*="imajbet"]',
     'a[href*="reklamstore"]','a[href*="adbetnetwork"]','a[href*="winaffiliates"]',
     'a[href*="artemisaffiliates"]','a[href*="bethub.io"]',
+    'a[href*="hugobet"]','a[href*="pusulabet"]','a[href*="grandpashabet"]',
+    'a[href*="goldenbahis"]','a[href*="restbet"]','a[href*="baywin"]',
+    'a[href*="betpark"]','a[href*="betlike"]','a[href*="betturkey"]',
+    'a[href*="melbet"]','a[href*="perabet"]','a[href*="tipobet"]',
+    'a[href*="mariobet"]','a[href*="matbet"]','a[href*="tempobet"]',
+    'a[href*="timebet"]','a[href*="superbetin"]','a[href*="supertotobet"]',
+    'a[href*="sportotobet"]','a[href*="totobet"]','a[href*="vdcasino"]',
+    'a[href*="venusbet"]','a[href*="piabet"]','a[href*="sahabet"]',
+    'a[href*="setrabet"]','a[href*="lunabet"]','a[href*="limanbet"]',
+    'a[href*="lordcasino"]','a[href*="royalbet"]','a[href*="ultrabet"]',
+    'a[href*="vodobet"]','a[href*="yildizbet"]','a[href*="nesine.com"]',
+    'a[href*="bilyoner"]','a[href*="tuttur"]',
     'img[src*="casibom"]','img[src*="casinoroyal"]','img[src*="jojobet"]',
-    'img[src*="mobilbahis"]','img[src*="meritking"]','img[alt*="Casino Royal"]',
-    'img[alt*="Casibom"]','img[alt*="Betx"]','img[alt*="Jojobet"]','img[alt*="Mobilbahis"]'
+    'img[src*="mobilbahis"]','img[src*="meritking"]',
+    'img[src*="hugobet"]','img[src*="pusulabet"]','img[src*="grandpashabet"]',
+    'img[src*="goldenbahis"]','img[src*="restbet"]','img[src*="baywin"]',
+    'img[src*="betpark"]','img[src*="betturkey"]','img[src*="melbet"]',
+    'img[src*="perabet"]','img[src*="tipobet"]','img[src*="mariobet"]',
+    'img[src*="matbet"]','img[src*="tempobet"]','img[src*="superbetin"]',
+    'img[src*="vdcasino"]','img[src*="venusbet"]','img[src*="royalbet"]',
+    'img[alt*="Casino Royal"]','img[alt*="Casibom"]','img[alt*="Betx"]',
+    'img[alt*="Jojobet"]','img[alt*="Mobilbahis"]','img[alt*="HugoBet"]',
+    'img[alt*="Hugobet"]','img[alt*="Pusulabet"]','img[alt*="Grandpashabet"]',
+    '[class*="hugobet"]','[id*="hugobet"]','[data-advertiser*="hugobet"]'
   ].join(',');
-  var GAMBLING_HREF = /(casinoroyal|casino-royal|casibom|casinomaxi|meritking|jojobet|betboo|superbahis|mobilbahis|holiganbet|marsbahis|matadorbet|kralbet|sekabet|betpas|rombahis|imajbet|betnano|betebet|betasus|betcup|bets?10\.|\/\/betx[\.\/]|betx\.|iddaa\.|axbet|reklamstore|adbetnetwork|bethub\.io|winaffiliates|artemisaffiliates|canlibahis|canli-bahis)/i;
+  var HIDE = '{display:none!important;visibility:hidden!important;height:0!important;max-height:0!important;overflow:hidden!important;pointer-events:none!important;}';
+  var GAMBLING_HREF = /(casinoroyal|casino-royal|casibom|casinomaxi|meritking|jojobet|betboo|superbahis|mobilbahis|holiganbet|marsbahis|matadorbet|kralbet|sekabet|betpas|rombahis|imajbet|betnano|betebet|betasus|betcup|bets?10\.|\/\/betx[\.\/]|betx\.|iddaa\.|axbet|reklamstore|adbetnetwork|bethub\.io|winaffiliates|artemisaffiliates|canlibahis|canli-bahis|hugobet|pusulabet|grandpashabet|goldenbahis|restbet|baywin|betpark|betlike|betwoon|betturkey|betkanyon|betsaddy|betticket|betkolik|betorder|betzula|betibom|betkom|betist|betcio|betonbet|betpuan|betsul|betvakti|birebin|dinamobet|nakitbahis|perabet|tipobet|mariobet|matbet|tempobet|timebet|superbetin|supertotobet|sportotobet|totobet|vdcasino|venusbet|onwin|piabet|pinbahis|sahabet|safirbet|setrabet|showbet|lunabet|limanbet|kalebet|kulisbet|lordcasino|mrking|paribahis|piramitbet|privebet|probahis|pumabet|raksbet|rexbet|romabet|roxbet|royalbet|slotbar|tarafbet|tulipbet|ultrabet|verabet|vertabet|victorbet|vizebet|vodobet|yakabet|yildizbet|yuubet|zaferbet|zeybett|melbet|1xbet|mostbet|betsson|vavada|joycasino|nesine|bilyoner|misli\.com|tuttur)/i;
+  var GAMBLING_TEXT = /(hugobet|pusulabet|grandpashabet|goldenbahis|restbet|baywin|betpark|betlike|betwoon|betturkey|betkanyon|betsaddy|betticket|betkolik|betorder|betzula|betibom|betkom|betist|betcio|betonbet|betpuan|betrikobet|betsul|betvakti|birebin|dinamobet|nakitbahis|perabet|tipobet|mariobet|matbet|tempobet|timebet|superbetin|supertotobet|sportotobet|totobet|vdcasino|venusbet|piabet|pinbahis|sahabet|safirbet|setrabet|showbet|lunabet|limanbet|kalebet|kulisbet|lordcasino|mrking|paribahis|piramitbet|privebet|probahis|pumabet|raksbet|rexbet|romabet|roxbet|royalbet|slotbar|tarafbet|tulipbet|ultrabet|verabet|vertabet|victorbet|vizebet|vodobet|yakabet|yildizbet|yuubet|zaferbet|zeybett|melbet|1xbet|mostbet|betsson|vavada|joycasino|nesine|bilyoner|tuttur|casibom|casinomaxi|meritking|jojobet|betboo|superbahis|mobilbahis|holiganbet|marsbahis|matadorbet|kralbet|sekabet|betpas|rombahis|imajbet|bets10|betx\.|free\s*bet|hoş\s*geldin\s*bonus|hoşgeldin\s*bonus|spor\s*bonus|deneme\s*bonus|çevrimsiz|cevrimsiz|şimdi\s*oyna|canl[iı]\s*bahis)/i;
+  var AD_LIKE = /(reklam|advert|sponsor|promo|banner|bonus|ad-slot|ad_unit|adunit|ad-overlay|preroll|pre-roll|midroll|ima-ad|video-ad|player-ad|(^|[\s_-])ad([\s_-]|$))/i;
   function inject(){
     if (document.getElementById('makay-adhide')) return;
     var s = document.createElement('style');
     s.id = 'makay-adhide';
-    s.textContent = CSS + '{display:none!important;visibility:hidden!important;height:0!important;max-height:0!important;overflow:hidden!important;pointer-events:none!important;}';
+    s.textContent = CSS + HIDE;
     (document.head || document.documentElement).appendChild(s);
   }
   function hideEl(el){
     if (!el || el.getAttribute('data-makay-gamble') === '1') return;
+    if (el === document.body || el === document.documentElement) return;
     el.setAttribute('data-makay-gamble', '1');
     el.style.setProperty('display', 'none', 'important');
     el.style.setProperty('visibility', 'hidden', 'important');
     el.style.setProperty('pointer-events', 'none', 'important');
     var wrap = el.closest('div, aside, section, li, article, figure');
     if (wrap && wrap !== document.body && wrap.childElementCount <= 5) {
+      wrap.setAttribute('data-makay-gamble', '1');
       wrap.style.setProperty('display', 'none', 'important');
     }
+  }
+  function adLikeContainer(el){
+    var cur = el;
+    for (var depth = 0; cur && depth < 5; depth++) {
+      if (cur === document.body || cur === document.documentElement) break;
+      var sig = '';
+      try { sig = (cur.className && cur.className.toString ? cur.className.toString() : '') + ' ' + (cur.id || '') + ' ' + (cur.getAttribute('aria-label') || ''); } catch (e) {}
+      if (AD_LIKE.test(sig)) return cur;
+      cur = cur.parentElement;
+    }
+    return null;
   }
   function collapseBlockedFrames(){
     try {
@@ -92,7 +147,7 @@ object AdHideScript {
         var f = iframes[i];
         var src = (f.getAttribute('src') || '').toLowerCase();
         if (!src) continue;
-        if (/doubleclick|googlesyndication|pagead|imasdk|taboola|outbrain|mgid|exoclick|juicyads|propeller|popads|adsterra|reklamstore|bahis|casino|iddaa|casibom|betx|jojobet/.test(src)) {
+        if (/doubleclick|googlesyndication|pagead|imasdk|taboola|outbrain|mgid|exoclick|juicyads|propeller|popads|adsterra|reklamstore|hugobet|bahis|casino|iddaa|casibom|betx|jojobet/.test(src)) {
           hideEl(f);
         }
       }
@@ -104,16 +159,66 @@ object AdHideScript {
       for (var i = 0; i < nodes.length; i++) {
         var el = nodes[i];
         var href = (el.getAttribute('href') || el.getAttribute('src') || el.getAttribute('data-src') || '');
-        if (GAMBLING_HREF.test(href)) hideEl(el);
-      }
-      var boxes = document.querySelectorAll('[class*="ad"],[id*="ad"],[class*="banner"],[id*="banner"],[class*="sponsor"],[class*="promo"],ins.adsbygoogle');
-      for (var j = 0; j < boxes.length; j++) {
-        var box = boxes[j];
-        if (box.getAttribute('data-makay-gamble') === '1') continue;
-        var t = (box.getAttribute('aria-label') || box.title || box.alt || '').toLowerCase();
-        if (!t) t = (box.innerText || '').slice(0, 160).toLowerCase();
-        if (/(casino\s*royal|casibom|betx|jojobet|mobil\s*bahis|meritking|holiganbet|marsbahis|canl[iı]\s*bahis|iddaa\s*bet|bets?\s*10)/i.test(t)) {
+        if (GAMBLING_HREF.test(href)) {
+          var box = adLikeContainer(el) || el;
           hideEl(box);
+          hideEl(el);
+        }
+      }
+      var boxes = document.querySelectorAll('[class*="reklam"],[id*="reklam"],[class*="advert"],[class*="ad-slot"],[class*="ad-unit"],[class*="adunit"],[class*="ad-container"],[class*="ad-banner"],[class*="sponsor"],[class*="promo"],[class*="banner"],[aria-label*="Reklam"],ins.adsbygoogle');
+      for (var j = 0; j < boxes.length; j++) {
+        var b = boxes[j];
+        if (b.getAttribute('data-makay-gamble') === '1') continue;
+        var bt = b.innerText || '';
+        if (bt.length > 400) continue;
+        var t = (b.getAttribute('aria-label') || b.title || b.alt || '').toLowerCase();
+        if (!t) t = bt.slice(0, 300).toLowerCase();
+        if (GAMBLING_TEXT.test(t)) hideEl(b);
+      }
+    } catch (e) {}
+  }
+  var lastOverlayScan = 0;
+  /**
+   * Video kapsayıcılarında gezen bahis sponsor bannerı / "Reklam" şeridi.
+   * Yalnızca reklam benzeri kapsayıcı + kısa metin eşleşirse gizlenir (içerik korunur).
+   */
+  function hideGamblingVideoOverlays(){
+    var now = new Date().getTime();
+    if (now - lastOverlayScan < 1000) return;
+    lastOverlayScan = now;
+    try {
+      var adish = document.querySelectorAll('[class*="reklam"],[id*="reklam"],[class*="advert"],[class*="sponsor"],[class*="promo"],[class*="banner"],[class*="bonus"],[class*="ad-"],[id*="ad-"],[aria-label*="Reklam"],[aria-label*="Sponsorlu"],[aria-label*="Sponsored"]');
+      for (var i = 0; i < adish.length; i++) {
+        var el = adish[i];
+        if (el.getAttribute('data-makay-gamble') === '1') continue;
+        var full = el.innerText || '';
+        if (!full || full.length > 400) continue;
+        if (!GAMBLING_TEXT.test(full)) continue;
+        hideEl(el);
+      }
+      // Video üstündeki şerit / kart: yalnızca video dışındaki küçük overlay çocukları
+      var vids = document.querySelectorAll('video');
+      for (var v = 0; v < vids.length; v++) {
+        var vid = vids[v];
+        var vh = vid.offsetHeight || 0;
+        var parent = vid.parentElement;
+        for (var depth = 0; parent && depth < 4; depth++) {
+          if (parent === document.body || parent === document.documentElement) break;
+          var kids = parent.children;
+          for (var k = 0; k < kids.length; k++) {
+            var kid = kids[k];
+            if (kid === vid || kid.contains(vid)) continue;
+            if (kid.getAttribute('data-makay-gamble') === '1') continue;
+            var kt = kid.innerText || '';
+            if (!kt || kt.length > 400 || !GAMBLING_TEXT.test(kt)) continue;
+            var h = kid.offsetHeight || 0;
+            var pos = '';
+            try { pos = window.getComputedStyle(kid).position || ''; } catch (e) {}
+            if (pos === 'absolute' || pos === 'fixed' || (vh > 0 && h > 0 && h < vh * 1.3)) {
+              hideEl(kid);
+            }
+          }
+          parent = parent.parentElement;
         }
       }
     } catch (e) {}
@@ -121,8 +226,9 @@ object AdHideScript {
   inject();
   collapseBlockedFrames();
   hideGamblingBanners();
+  hideGamblingVideoOverlays();
   document.addEventListener('DOMContentLoaded', function(){
-    inject(); collapseBlockedFrames(); hideGamblingBanners();
+    inject(); collapseBlockedFrames(); hideGamblingBanners(); hideGamblingVideoOverlays();
   }, {once:true});
 
   function clickAll(sel){
@@ -132,36 +238,54 @@ object AdHideScript {
     }
   }
 
+  function adVisible(){
+    if (document.querySelector('.ad-showing') ||
+        document.querySelector('.ad-interrupting') ||
+        document.querySelector('.ytp-ad-player-overlay') ||
+        document.querySelector('.ytp-ad-preview-container') ||
+        document.querySelector('div.video-ads') ||
+        document.querySelector('.html5-video-player.ad-showing') ||
+        document.querySelector('.vjs-ad-playing') ||
+        document.querySelector('.jw-flag-ads') ||
+        document.querySelector('[class*="ima-ad"]') ||
+        document.querySelector('[class*="ad-showing"]') ||
+        document.querySelector('[class*="ad-playing"]')) {
+      return true;
+    }
+    return false;
+  }
+
   function trySkip(){
     try {
       inject();
       collapseBlockedFrames();
       hideGamblingBanners();
+      hideGamblingVideoOverlays();
       clickAll([
         '.ytp-ad-skip-button','.ytp-ad-skip-button-modern','.ytp-skip-ad-button',
         '.ytp-ad-skip-button-container','.ytp-ad-skip-button-container button',
         '.ytp-ad-overlay-close-button','.ytp-ad-overlay-close-container',
         'button.ytp-ad-skip-button','button[class*="skip-button"]',
+        '.ima-skip-button','.ima-ad-skip','button[class*="ima-skip"]',
+        '.vjs-ad-skip','.vjs-skip-button','.jw-skip-button','.jw-skip',
+        '[class*="skipAd"]','[class*="skip-ad"]','[id*="skip-ad"]',
+        '.ad-skip-button','.skip_ad_button','.e-ad-skip','.skip-button','.ad-skip',
+        '.ytp-ad-overlay-close-button',
         'button[aria-label*="Skip"]','button[aria-label*="Atla"]',
         'button[aria-label*="Skip ad"]','button[aria-label*="Reklamı"]',
-        '.videoAdUiSkipButton','.skip-button','.ad-skip'
+        '[title*="Atla"]','[aria-label*="Reklamı atla"]',
+        '.videoAdUiSkipButton'
       ].join(','));
 
-      var adShowing = !!(
-        document.querySelector('.ad-showing') ||
-        document.querySelector('.ad-interrupting') ||
-        document.querySelector('.ytp-ad-player-overlay') ||
-        document.querySelector('.ytp-ad-preview-container') ||
-        document.querySelector('div.video-ads') ||
-        document.querySelector('.html5-video-player.ad-showing')
-      );
-      var v = document.querySelector('video.html5-main-video') ||
-              document.querySelector('.html5-video-container video') ||
-              document.querySelector('video');
-      if (!adShowing) {
-        if (v) { try { if (v.playbackRate > 2) v.playbackRate = 1; } catch(e){} }
+      if (!adVisible()) {
+        var anyVid = document.querySelector('video');
+        if (anyVid) { try { if (anyVid.playbackRate > 2) anyVid.playbackRate = 1; } catch(e){} }
         return;
       }
+      var v = document.querySelector('video.html5-main-video') ||
+              document.querySelector('.html5-video-container video') ||
+              document.querySelector('.ima-ad-container video') ||
+              document.querySelector('video');
       if (!v) return;
       try { v.muted = true; } catch(e){}
       if (v.duration && isFinite(v.duration) && v.duration > 0 && v.duration < 180) {
