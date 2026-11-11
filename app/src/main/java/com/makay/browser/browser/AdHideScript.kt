@@ -249,7 +249,10 @@ object AdHideScript {
         document.querySelector('.jw-flag-ads') ||
         document.querySelector('[class*="ima-ad"]') ||
         document.querySelector('[class*="ad-showing"]') ||
-        document.querySelector('[class*="ad-playing"]')) {
+        document.querySelector('[class*="ad-playing"]') ||
+        document.querySelector('[data-ad-playing="true"]') ||
+        document.querySelector('[aria-label*="Reklam süresi"]') ||
+        document.querySelector('[aria-label*="Ad duration"]')) {
       return true;
     }
     return false;
@@ -282,9 +285,13 @@ object AdHideScript {
         if (anyVid) { try { if (anyVid.playbackRate > 2) anyVid.playbackRate = 1; } catch(e){} }
         return;
       }
-      var v = document.querySelector('video.html5-main-video') ||
+      // Prefer a video inside a player that explicitly reports an ad. The
+      // YouTube player reuses its main video element for both ads and content.
+      var v = document.querySelector('.ima-ad-container video') ||
+              document.querySelector('.vjs-ad-playing video') ||
+              document.querySelector('.jw-flag-ads video') ||
+              document.querySelector('video.html5-main-video') ||
               document.querySelector('.html5-video-container video') ||
-              document.querySelector('.ima-ad-container video') ||
               document.querySelector('video');
       if (!v) return;
       try { v.muted = true; } catch(e){}
@@ -296,7 +303,8 @@ object AdHideScript {
       try { if (v.playbackRate < 8) v.playbackRate = 16; } catch(e){}
     } catch(e){}
   }
-  setInterval(trySkip, 400);
+  // Ad skip controls can appear between the old 400 ms polling ticks.
+  setInterval(trySkip, 120);
   document.addEventListener('loadeddata', trySkip, true);
   document.addEventListener('playing', trySkip, true);
 })();
