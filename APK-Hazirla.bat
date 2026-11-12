@@ -14,7 +14,9 @@ REM   6) Eski release ve etiketleri siler (yalnizca yeni surum kalir)
 REM
 REM  Gereksinim: git, gh (winget install GitHub.cli), gh auth login
 REM  Guncel giris: Gh-Giris.bat
-REM  Script ile calistirma: APK-Hazirla.bat /nopause
+REM  Normal: APK-Hazirla.bat
+REM  Mevcut surumu surum artirmadan tamamla: APK-Hazirla.bat /resume
+REM  Etkilesimsiz: APK-Hazirla.bat /nopause
 REM ============================================================
 
 cd /d "%~dp0"
@@ -31,7 +33,11 @@ set "READ_PS1=%PROJECT_DIR%\tools\read-version.ps1"
 set "VERSION_FILE=%PROJECT_DIR%\VERSION.txt"
 set "REPO=makaydestek/makay-browser"
 set "NOPAUSE=0"
+set "RESUME=0"
 if /i "%~1"=="/nopause" set "NOPAUSE=1"
+if /i "%~2"=="/nopause" set "NOPAUSE=1"
+if /i "%~1"=="/resume" set "RESUME=1"
+if /i "%~2"=="/resume" set "RESUME=1"
 
 REM GitHub CLI PATH'e ekle (yeni kurulumlar icin)
 set "PATH=%ProgramFiles%\GitHub CLI;%LocalAppData%\Programs\GitHub CLI;%PATH%"
@@ -135,10 +141,15 @@ REM ============================================================
 echo [2/6] Surum artiriliyor (VERSION.txt)...
 REM ============================================================
 set "OLD_VERSION="
-set "VERSION="
-for /f "usebackq tokens=1,2 delims=|" %%A in (`powershell -NoProfile -ExecutionPolicy Bypass -File "%BUMP_PS1%"`) do (
-    set "OLD_VERSION=%%A"
-    set "VERSION=%%B"
+if "!RESUME!"=="1" (
+    set "OLD_VERSION=!VERSION!"
+    echo  Mevcut surum korunuyor: !VERSION!
+) else (
+    set "VERSION="
+    for /f "usebackq tokens=1,2 delims=|" %%A in (`powershell -NoProfile -ExecutionPolicy Bypass -File "%BUMP_PS1%"`) do (
+        set "OLD_VERSION=%%A"
+        set "VERSION=%%B"
+    )
 )
 if not defined VERSION (
     echo [HATA] Surum artirilamadi.
