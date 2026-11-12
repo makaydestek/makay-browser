@@ -179,7 +179,7 @@ internal fun SettingsSheet(
     }
 
     val context = LocalContext.current
-    val webViewPackage = remember { android.webkit.WebView.getCurrentWebViewPackage(context) }
+    val webViewPackage = remember { android.webkit.WebView.getCurrentWebViewPackage() }
     val makayApps = remember { MakayEcosystemHelper.installedApps(context) }
 
     LazyColumn(
