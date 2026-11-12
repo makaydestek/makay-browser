@@ -1,4 +1,5 @@
 import java.util.Properties
+import java.security.MessageDigest
 
 plugins {
     id("com.android.application")
@@ -190,15 +191,25 @@ tasks.register("publishReleaseApk") {
             mappingOut.delete()
         }
 
-        val ps = listOf(
-            "powershell", "-NoProfile", "-Command",
-            "\$h=(Get-FileHash -Algorithm SHA256 -Path '${named.absolutePath.replace("'", "''")}').Hash.ToLower(); " +
-                "Set-Content -Path '${shaFile.absolutePath.replace("'", "''")}' -Value (\$h + '  MakayBrowser_v$ver.apk') -Encoding ascii; " +
-                "Write-Output \$h"
-        )
-        val proc = ProcessBuilder(ps).redirectErrorStream(true).start()
-        val hex = proc.inputStream.bufferedReader().readText().trim()
-        check(proc.waitFor() == 0 && hex.length == 64) { "SHA-256 olusturulamadi: $hex" }
+        val digest = MessageDigest.getInstance("SHA-256")
+        named.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        val hexChars = "0123456789abcdef"
+        val hex = buildString(64) {
+            for (byte in digest.digest()) {
+                val value = byte.toInt() and 0xff
+                append(hexChars[value ushr 4])
+                append(hexChars[value and 0x0f])
+            }
+        }
+        check(hex.length == 64) { "SHA-256 olusturulamadi: $hex" }
+        shaFile.writeText("$hex  MakayBrowser_v$ver.apk\n", Charsets.US_ASCII)
 
         deleteStrayDeliveryApks(apkDir)
 

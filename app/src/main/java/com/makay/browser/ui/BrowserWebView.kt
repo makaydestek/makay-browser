@@ -57,6 +57,7 @@ import com.makay.browser.data.TrackingProtection
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Sekme başına WebView havuzu: aktif sekme görünür, diğerleri bellekte GONE.
@@ -181,6 +182,8 @@ fun BrowserWebView(
         pool.get(tab)?.let { return it }
         val bridge = bridges.getOrPut(tab) { MakayJsBridge(viewModel) }
         val ctx = context
+        // shouldInterceptRequest runs off the UI thread; never query WebView properties there.
+        val currentPageUrl = AtomicReference(initialUrl)
         val web = WebView(ctx).apply {
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -589,7 +592,7 @@ fun BrowserWebView(
                     request: WebResourceRequest?
                 ): WebResourceResponse? {
                     val u = request?.url?.toString() ?: return null
-                    if (viewModel.shouldBlockRequest(u, request.isForMainFrame, view?.url)) {
+                    if (viewModel.shouldBlockRequest(u, request.isForMainFrame, currentPageUrl.get())) {
                         // Her engellemede yeni boş dizi ayırma → GC / kaydırma jank
                         return WebResourceResponse("text/plain", "utf-8", EmptyBodyStream())
                     }
@@ -607,6 +610,7 @@ fun BrowserWebView(
 
                 override fun onPageStarted(view: WebView?, pageUrl: String?, favicon: Bitmap?) {
                     val u = pageUrl.orEmpty()
+                    currentPageUrl.set(u)
                     bridge.pageOrigin = u
                     // FedCM erken; lazy-video yalnızca sayfa bitince (kaydırma jank'ı olmasın)
                     view?.evaluateJavascript(PageBridgeScript.ssoAssist(), null)
