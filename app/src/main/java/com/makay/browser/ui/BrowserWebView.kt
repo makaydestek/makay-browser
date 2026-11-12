@@ -524,6 +524,34 @@ fun BrowserWebView(
             }
 
             webViewClient = object : WebViewClient() {
+                override fun onReceivedError(
+                    view: WebView?, request: WebResourceRequest?, error: android.webkit.WebResourceError?
+                ) {
+                    if (request?.isForMainFrame != true || viewModel.ui.value.activeTabId != tab) return
+                    viewModel.reportPageLoadError(error?.description?.toString()?.takeIf { it.isNotBlank() }
+                        ?: "Sayfa yüklenemedi. Bağlantınızı kontrol edip yeniden deneyin.")
+                }
+
+                override fun onReceivedHttpError(
+                    view: WebView?, request: WebResourceRequest?, response: WebResourceResponse?
+                ) {
+                    if (request?.isForMainFrame != true || viewModel.ui.value.activeTabId != tab) return
+                    val code = response?.statusCode ?: return
+                    if (code >= 400) viewModel.reportPageLoadError("Site HTTP $code hatası döndürdü.")
+                }
+
+                override fun onRenderProcessGone(
+                    view: WebView?,
+                    detail: android.webkit.RenderProcessGoneDetail?
+                ): Boolean {
+                    pool.discard(tab)
+                    if (viewModel.ui.value.activeTabId == tab) {
+                        viewModel.snackMessage("Sayfa motoru beklenmedik biçimde kapandı; sekme yenileniyor")
+                        viewModel.navReload()
+                    }
+                    return true
+                }
+
                 override fun shouldOverrideUrlLoading(
                     view: WebView?,
                     request: WebResourceRequest?
@@ -561,7 +589,7 @@ fun BrowserWebView(
                     request: WebResourceRequest?
                 ): WebResourceResponse? {
                     val u = request?.url?.toString() ?: return null
-                    if (viewModel.shouldBlockRequest(u, request.isForMainFrame)) {
+                    if (viewModel.shouldBlockRequest(u, request.isForMainFrame, view?.url)) {
                         // Her engellemede yeni boş dizi ayırma → GC / kaydırma jank
                         return WebResourceResponse("text/plain", "utf-8", EmptyBodyStream())
                     }

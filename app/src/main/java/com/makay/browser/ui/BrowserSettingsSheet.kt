@@ -109,7 +109,6 @@ internal fun SettingsSheet(
     textZoom: Int,
     blockPopups: Boolean,
     vpnEnabled: Boolean,
-    accountEmail: String,
     updateChecking: Boolean,
     updateDownloading: Boolean,
     updateMessage: String?,
@@ -180,6 +179,7 @@ internal fun SettingsSheet(
     }
 
     val context = LocalContext.current
+    val webViewPackage = remember { android.webkit.WebView.getCurrentWebViewPackage(context) }
     val makayApps = remember { MakayEcosystemHelper.installedApps(context) }
 
     LazyColumn(
@@ -239,6 +239,33 @@ internal fun SettingsSheet(
                     "Varsayılan tarayıcı",
                     if (isDefaultBrowser) "Makay Browser" else "Ayarla"
                 ) { onSetDefaultBrowser() }
+            }
+        }
+
+        item { SettingsSectionTitle("Tarayıcı bileşeni") }
+        item {
+            SettingsGroupCard {
+                val webViewLabel = webViewPackage?.let { "${it.packageName} · ${it.versionName}" }
+                    ?: "Android sistem bileşeni"
+                SettingsNavRow("WebView sürümü", webViewLabel) {
+                    val packageName = webViewPackage?.packageName ?: return@SettingsNavRow
+                    val market = android.content.Intent(
+                        android.content.Intent.ACTION_VIEW,
+                        android.net.Uri.parse("market://details?id=$packageName")
+                    )
+                    runCatching { context.startActivity(market) }.onFailure {
+                        context.startActivity(android.content.Intent(
+                            android.content.Intent.ACTION_VIEW,
+                            android.net.Uri.parse("https://play.google.com/store/apps/details?id=$packageName")
+                        ))
+                    }
+                }
+                Text(
+                    "Sayfa uyumluluğu Android System WebView güncellemelerine bağlıdır. Güncel tutmak bazı görüntüleme ve güvenlik sorunlarını çözebilir.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 8.dp)
+                )
             }
         }
 
@@ -325,7 +352,7 @@ internal fun SettingsSheet(
             SettingsGroupCard {
                 SettingsNavRow(
                     "Makay hesap",
-                    accountEmail.ifBlank { "Beklemede — yerel yedek" }
+                    "Yerel yedek · bulut senkronu yok"
                 ) { onOpenAccount() }
             }
         }

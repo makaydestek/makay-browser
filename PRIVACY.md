@@ -2,7 +2,7 @@
 
 **Uygulama:** Makay Browser (`com.makay.browser`)  
 **Geliştirici:** Murat AKAY / Makay Destek  
-**Son güncelleme:** 2026-10-31  
+**Son güncelleme:** 2026-11-12
 **Dağıtım:** Sideload / yerel (Google Play zorunlu değildir)
 
 ## Toplanan veriler
@@ -14,6 +14,7 @@
 | Şifreler (şifre yöneticisi) | Cihaz — Android Keystore ile şifreli | Hayır, senkron yok |
 | WireGuard yapılandırması | Cihaz — EncryptedSharedPreferences | Hayır |
 | Tema / ayarlar | Cihaz | Hayır |
+| Yerel JSON yedeği | Kullanıcının seçtiği dosya konumu | Yalnız kullanıcı dışa/içe aktarımı başlatır |
 | Güncelleme kontrolü | GitHub API (`makaydestek/makay-browser`) | Sürüm bilgisi |
 
 ## Paylaşılmayanlar

@@ -36,3 +36,14 @@ Release: https://github.com/makaydestek/makay-browser/releases/tag/1.0.1
 - Gömülü WireGuard go-tunnel (NDK)
 - Menü sürükle-sırala UI
 - Bulut senkron / AI (OAuth sonrası)
+
+## Karşılaştırma sonrası uygulanabilir geliştirmeler
+
+- WebView renderer kapanırsa etkilenen sekme temizlenip yenilenir; kullanıcıya bildirim gösterilir.
+- Sekme panelinde arama, alan adına göre gruplama/sıralama ve son kapatılan sekmeyi geri açma bulunur.
+- Gizlilik panosunda son engellenen alan adları görünür; açık site için reklam engelleme istisnası kalıcı kaydedilir.
+- Yerel asistan, metin içindeki bilgilendirici cümleleri seçerek özetler, kısa/orta/detaylı özet sunar ve seçilen metni ilişkili sayfa bağlamıyla açıklar. İçerik sunucuya gönderilmez.
+- Ana sayfa yükleme hataları için yeniden deneme ve harici tarayıcı seçenekleri eklendi; ayarlarda WebView sürümü ve güncelleme sayfası gösterilir.
+- Hesap ekranı gerçek bulut oturumu olmadığını açıkça belirtir; yer imleri ve Hızlı Erişim bağlantıları JSON dosyasına aktarılıp içe alınabilir.
+- Eklentiler ekranı, Makay WebView'e dışarıdan tarayıcı eklentisi yüklenemediğini açıklar ve AdGuard / Firefox uBlock Origin seçeneklerine yönlendirir.
+- AdGuard Android'in yerel VPN kullanması nedeniyle WireGuard ile eşzamanlı çalışamayacağı kullanıcıya bildirilir. uBlock Origin Lite, Makay'a eklenmiş bir eklenti olarak sunulmaz.

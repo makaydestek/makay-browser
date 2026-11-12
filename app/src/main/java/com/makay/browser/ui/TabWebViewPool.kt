@@ -63,6 +63,16 @@ class TabWebViewPool(
         saveAndDestroy(tabId, wv)
     }
 
+    /** Drops a WebView whose renderer exited; its state can no longer be trusted. */
+    fun discard(tabId: String) {
+        val wv = views.remove(tabId) ?: return
+        runCatching {
+            (wv.parent as? ViewGroup)?.removeView(wv)
+            wv.destroy()
+        }
+        onDestroyed(tabId)
+    }
+
     fun destroyMissing(openIds: Set<String>) {
         val stale = views.keys.filter { it !in openIds }.toList()
         stale.forEach { destroy(it) }

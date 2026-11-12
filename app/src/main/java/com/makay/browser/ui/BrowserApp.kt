@@ -116,6 +116,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.ui.focus.FocusRequester
@@ -178,7 +179,6 @@ fun BrowserApp(viewModel: BrowserViewModel) {
     val trackingProtection by viewModel.prefs.trackingProtection.collectAsState()
     val safeBrowsing by viewModel.prefs.safeBrowsing.collectAsState()
     val vpnEnabled by viewModel.prefs.vpnEnabled.collectAsState()
-    val accountEmail by viewModel.prefs.accountEmail.collectAsState()
     val searchEngine by viewModel.prefs.searchEngine.collectAsState()
     val homePage by viewModel.prefs.homePage.collectAsState()
     val videoAssist by viewModel.prefs.videoAssistant.collectAsState()
@@ -235,7 +235,6 @@ fun BrowserApp(viewModel: BrowserViewModel) {
     var findText by remember { mutableStateOf("") }
     var assistQ by remember { mutableStateOf("") }
     var groupName by remember { mutableStateOf("") }
-    var accountInput by remember { mutableStateOf(accountEmail) }
     var clearCookies by remember { mutableStateOf(true) }
     var clearCache by remember { mutableStateOf(true) }
     var clearHistory by remember { mutableStateOf(false) }
@@ -252,6 +251,12 @@ fun BrowserApp(viewModel: BrowserViewModel) {
         val value = result.data?.getStringExtra(QrScanActivity.EXTRA_QR)
         if (!value.isNullOrBlank()) viewModel.submitAddress(value)
     }
+    val backupExportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri -> uri?.let(viewModel::exportBackupTo) }
+    val backupImportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri -> uri?.let(viewModel::importBackupFrom) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -479,6 +484,22 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                     )
                 }
 
+                ui.pageLoadError?.let { error ->
+                    Card(
+                        modifier = Modifier.align(Alignment.Center).fillMaxWidth().padding(24.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    ) {
+                        Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("Sayfa açılamadı", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                            Text(error, modifier = Modifier.padding(top = 8.dp, bottom = 8.dp))
+                            Row {
+                                TextButton(onClick = { viewModel.clearPageLoadError(); viewModel.navReload() }) { Text("Yeniden dene") }
+                                TextButton(onClick = viewModel::openCurrentPageExternally) { Text("Harici tarayıcıda aç") }
+                            }
+                        }
+                    }
+                }
+
                 // Kenar geri jesti: video immersifte kapalı (kontrolleri engellemesin)
                 if (!hideBrowserChrome) {
                 val edgeMod = Modifier
@@ -683,7 +704,6 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                         textZoom = textZoom,
                         blockPopups = blockPopups,
                         vpnEnabled = vpnEnabled,
-                        accountEmail = accountEmail,
                         updateChecking = updateState?.checking == true,
                         updateDownloading = updateState?.downloading == true,
                         updateMessage = updateState?.statusMessage ?: updateState?.error,
@@ -752,11 +772,14 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                             keyboardActions = KeyboardActions(onSend = { viewModel.askAssist(assistQ) })
                         )
-                        Row {
-                            TextButton(onClick = { viewModel.summarizePage() }) { Text("Özetle") }
+                        FlowRow {
+                            TextButton(onClick = { viewModel.summarizePage(3) }) { Text("Kısa özet") }
+                            TextButton(onClick = { viewModel.summarizePage(5) }) { Text("Özet") }
+                            TextButton(onClick = { viewModel.summarizePage(8) }) { Text("Detaylı") }
                             TextButton(onClick = { viewModel.askAssist(assistQ.ifBlank { "anahtar kelimeler" }) }) { Text("Anahtar") }
                             TextButton(onClick = viewModel::speakPage) { Text("Sesli oku") }
                         }
+                        TextButton(onClick = viewModel::explainSelectedText) { Text("Seçili metni açıkla") }
                         Text(ui.assistAnswer.ifBlank { "Sayfa bağlamında soru sorun." }, Modifier.padding(top = 8.dp))
                     }
                     BrowserSheet.Find -> Column(Modifier.padding(16.dp)) {
@@ -800,25 +823,38 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                     }
                     BrowserSheet.Account -> Column(Modifier.padding(16.dp)) {
                         Text("Makay Hesap", fontWeight = FontWeight.Bold, fontSize = 20.sp)
-                        Text("Ekosistem senkronu (yer imleri / Quick Access yedek).")
-                        OutlinedTextField(
-                            value = accountInput,
-                            onValueChange = { accountInput = it },
-                            label = { Text("E-posta") },
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        Text("Bulut hesabı ve cihazlar arası senkron henüz bağlı değil. Yedek dosyası yer imlerini ve Hızlı Erişim bağlantılarını içerir.")
                         Row {
-                            TextButton(onClick = { viewModel.signIn(accountInput) }) { Text("Giriş") }
-                            TextButton(onClick = viewModel::signOut) { Text("Çıkış") }
-                            TextButton(onClick = viewModel::exportBackup) { Text("Yedekle") }
+                            TextButton(onClick = { backupExportLauncher.launch("MakayBrowser_Yedek.json") }) { Text("Dosyaya yedekle") }
+                            TextButton(onClick = { backupImportLauncher.launch(arrayOf("application/json", "text/*")) }) { Text("Yedekten içe aktar") }
                         }
-                        if (accountEmail.isNotBlank()) Text("Bağlı: $accountEmail")
+                        Text("İçe aktarma mevcut verileri silmez; yedekteki öğeleri ekler.", fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     BrowserSheet.Privacy -> Column(Modifier.padding(16.dp)) {
                         Text("Gizlilik panosu", fontWeight = FontWeight.Bold, fontSize = 20.sp)
                         Text("Engellenen reklam: ${ui.adsBlocked}")
                         Text("Engellenen izleyici: ${ui.trackersBlocked}")
+                        val blockedHosts = viewModel.adBlock.recentBlockedHosts()
+                        if (blockedHosts.isNotEmpty()) {
+                            Text("Bu oturumdaki son engellenen alan adları", fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(top = 8.dp))
+                            blockedHosts.take(8).forEach { Text("• $it", fontSize = 12.sp) }
+                        }
+                        val activeHost = UrlUtils.displayHost(viewModel.activeTab()?.url.orEmpty())
+                        if (activeHost.isNotBlank()) {
+                            Text("Açık site: $activeHost", modifier = Modifier.padding(top = 8.dp))
+                            SwitchRow(
+                                "Bu sitede reklam engellemeyi kapat",
+                                viewModel.activeSiteAdBlockingDisabled()
+                            ) { viewModel.setActiveSiteAdBlockingDisabled(it) }
+                        }
                         Spacer(Modifier.height(8.dp))
+                        Text(
+                            "Yerleşik engelleme listeleri uygulama güncellemeleriyle yenilenir; site istisnaları bu cihazda saklanır.",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         TrackingLevelPicker(trackingProtection) { viewModel.prefs.setTrackingProtection(it) }
                         SwitchRow("Korumalı tarama", safeBrowsing) { viewModel.prefs.setSafeBrowsing(it) }
                         SwitchRow("Gizli modda ekran görüntüsü", secretScreenshots) {

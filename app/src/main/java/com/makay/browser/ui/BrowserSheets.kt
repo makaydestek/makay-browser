@@ -3,6 +3,7 @@ package com.makay.browser.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
@@ -59,16 +61,19 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -80,6 +85,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalDensity
 import com.makay.browser.browser.BrowserSheet
 import com.makay.browser.browser.BrowserTab
 import com.makay.browser.browser.BrowserViewModel
@@ -97,6 +103,15 @@ internal fun TabsSheet(
     activeId: String,
     secret: Boolean
 ) {
+    val swipeDismissThreshold = with(LocalDensity.current) { 80.dp.toPx() }
+    val browserState by vm.ui.collectAsState()
+    var tabQuery by remember { mutableStateOf("") }
+    var groupByDomain by remember { mutableStateOf(false) }
+    val filteredTabs = remember(tabs, tabQuery, groupByDomain) {
+        val query = tabQuery.trim()
+        val matches = tabs.filter { query.isBlank() || it.title.contains(query, true) || it.url.contains(query, true) }
+        if (groupByDomain) matches.sortedBy { UrlUtils.displayHost(it.url).ifBlank { "Yeni sekme" }.lowercase() } else matches
+    }
     Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
         Row(
             Modifier.fillMaxWidth(),
@@ -116,6 +131,25 @@ internal fun TabsSheet(
             }
         }
         Spacer(Modifier.height(8.dp))
+        Text(
+            "Sekmeyi kapatmak için kartı sağa veya sola kaydırın.",
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(bottom = 8.dp)
+        )
+        OutlinedTextField(
+            value = tabQuery,
+            onValueChange = { tabQuery = it },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            label = { Text("Açık sekmelerde ara") }
+        )
+        TextButton(onClick = { groupByDomain = !groupByDomain }) {
+            Text(if (groupByDomain) "Alan adına göre sıralanıyor · değiştir" else "Alan adına göre sırala")
+        }
+        if (browserState.recentlyClosedTab != null) {
+            TextButton(onClick = vm::undoCloseTab) { Text("Son kapatılan sekmeyi geri aç") }
+        }
         // Samsung tarzı 2 sütun ızgara
         LazyVerticalGrid(
             columns = GridCells.Fixed(2),
@@ -125,56 +159,22 @@ internal fun TabsSheet(
                 .fillMaxWidth()
                 .heightIn(max = 480.dp)
         ) {
-            items(tabs, key = { it.id }) { t ->
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(120.dp)
-                        .clickable { vm.selectTab(t.id) },
-                    shape = RoundedCornerShape(14.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (t.id == activeId) {
-                            MakayPrimary.copy(alpha = 0.16f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+            if (filteredTabs.isEmpty()) {
+                item(span = { GridItemSpan(2) }) { Text("Eşleşen sekme bulunamadı.", Modifier.padding(12.dp)) }
+            } else if (groupByDomain) {
+                filteredTabs.groupBy { UrlUtils.displayHost(it.url).ifBlank { "Yeni sekme" } }
+                    .toSortedMap(String.CASE_INSENSITIVE_ORDER)
+                    .forEach { (domain, domainTabs) ->
+                        item(span = { GridItemSpan(2) }) {
+                            Text(domain, fontWeight = FontWeight.SemiBold, color = MakayPrimary, modifier = Modifier.padding(top = 6.dp))
                         }
-                    )
-                ) {
-                    Column(Modifier.padding(10.dp)) {
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                UrlUtils.faviconLetter(t.title, t.url),
-                                fontWeight = FontWeight.Bold,
-                                color = MakayPrimary,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Icon(
-                                Icons.Default.Close,
-                                contentDescription = "Kapat",
-                                modifier = Modifier
-                                    .size(18.dp)
-                                    .clickable { vm.closeTab(t.id) }
-                            )
+                        items(domainTabs, key = { it.id }) { t ->
+                            TabPreviewCard(t, t.id == activeId, swipeDismissThreshold, vm)
                         }
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            t.title.ifBlank { "Yeni sekme" },
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 13.sp
-                        )
-                        Text(
-                            UrlUtils.displayHost(t.url).ifBlank { "boş sayfa" },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
+            } else {
+                items(filteredTabs, key = { it.id }) { t ->
+                    TabPreviewCard(t, t.id == activeId, swipeDismissThreshold, vm)
                 }
             }
         }
@@ -185,6 +185,57 @@ internal fun TabsSheet(
                 vm.toggleSecretMode(true)
             }
         }) { Text(if (secret) "Gizli modu kapat" else "Gizli moda geç") }
+    }
+}
+
+@Composable
+private fun TabPreviewCard(
+    tab: BrowserTab,
+    active: Boolean,
+    swipeDismissThreshold: Float,
+    vm: BrowserViewModel
+) {
+    var swipeOffset by remember(tab.id) { mutableFloatStateOf(0f) }
+    val animatedSwipeOffset by animateFloatAsState(swipeOffset, label = "tab-swipe")
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(120.dp)
+            .pointerInput(tab.id) {
+                detectHorizontalDragGestures(
+                    onHorizontalDrag = { change, dragAmount ->
+                        change.consume()
+                        swipeOffset = (swipeOffset + dragAmount).coerceIn(-size.width.toFloat(), size.width.toFloat())
+                    },
+                    onDragEnd = {
+                        if (kotlin.math.abs(swipeOffset) >= swipeDismissThreshold) vm.closeTab(tab.id)
+                        swipeOffset = 0f
+                    },
+                    onDragCancel = { swipeOffset = 0f }
+                )
+            }
+            .graphicsLayer { translationX = animatedSwipeOffset }
+            .clickable { vm.selectTab(tab.id) },
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (active) MakayPrimary.copy(alpha = 0.16f)
+            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+        )
+    ) {
+        Column(Modifier.padding(10.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(UrlUtils.faviconLetter(tab.title, tab.url), fontWeight = FontWeight.Bold,
+                    color = MakayPrimary, modifier = Modifier.weight(1f))
+                Icon(Icons.Default.Close, contentDescription = "Kapat",
+                    modifier = Modifier.size(18.dp).clickable { vm.closeTab(tab.id) })
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(tab.title.ifBlank { "Yeni sekme" }, maxLines = 2,
+                overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+            Text(UrlUtils.displayHost(tab.url).ifBlank { "boş sayfa" }, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 
@@ -321,12 +372,13 @@ internal fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> U
 
 @Composable
 internal fun ExtensionsSheet(vm: BrowserViewModel) {
+    val context = LocalContext.current
     val extJson by vm.prefs.extensionsJson.collectAsState()
     val extensions = remember(extJson) { vm.extensions() }
     Column(Modifier.padding(16.dp)) {
         Text("Eklentiler", fontWeight = FontWeight.Bold, fontSize = 20.sp)
         Text(
-            "Makay eklenti uyumu — içerik engelleyici, çeviri, tema.",
+            "Makay’ın yerleşik engelleyicisi sayfa isteklerini süzer. Üçüncü taraf tarayıcı eklentileri WebView’e doğrudan yüklenemez; aşağıdaki seçenekler ayrı uygulama veya tarayıcı açar.",
             fontSize = 13.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -334,6 +386,28 @@ internal fun ExtensionsSheet(vm: BrowserViewModel) {
         extensions.forEach { ext ->
             SwitchRow(ext.name, ext.enabled) { vm.setExtensionEnabled(ext.id, it) }
         }
+        Spacer(Modifier.height(12.dp))
+        Text("Alternatif reklam engelleyiciler", fontWeight = FontWeight.SemiBold)
+        Text(
+            "AdGuard Android cihaz genelinde yerel VPN kullanır. Android aynı anda tek VPN çalıştırabildiğinden, AdGuard ile Makay WireGuard VPN aynı anda kullanılamaz.",
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
+        )
+        TextButton(onClick = {
+            context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
+                android.net.Uri.parse("https://adguard.com/en/adguard-android/overview.html")))
+        }) { Text("AdGuard Android bilgileri ve indirme") }
+        Text(
+            "uBlock Origin Lite, WebExtension destekleyen tarayıcılar içindir; Makay WebView’e kurulamaz. Firefox Android’de uBlock Origin kullanılabilir.",
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 4.dp, bottom = 4.dp)
+        )
+        TextButton(onClick = {
+            context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
+                android.net.Uri.parse("https://addons.mozilla.org/android/addon/ublock-origin/")))
+        }) { Text("Firefox için uBlock Origin") }
     }
 }
 

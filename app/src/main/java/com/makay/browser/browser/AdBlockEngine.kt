@@ -18,8 +18,12 @@ import java.util.concurrent.ConcurrentHashMap
  */
 class AdBlockEngine(context: Context) {
 
+    private val siteAllowlistPrefs = context.applicationContext
+        .getSharedPreferences("adblock_site_allowlist", Context.MODE_PRIVATE)
+
     private val blockedHosts = ConcurrentHashMap.newKeySet<String>()
     private val gamblingHosts = ConcurrentHashMap.newKeySet<String>()
+    private val recentBlockedHosts = java.util.concurrent.ConcurrentLinkedDeque<String>()
     @Volatile var adsBlocked: Long = 0
         private set
     @Volatile var trackersBlocked: Long = 0
@@ -52,26 +56,34 @@ class AdBlockEngine(context: Context) {
     fun shouldBlock(
         url: String,
         level: TrackingProtection,
-        isMainFrame: Boolean = false
+        isMainFrame: Boolean = false,
+        pageUrl: String? = null
     ): Boolean {
         if (level == TrackingProtection.OFF) return false
         val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
         val host = uri.host?.lowercase() ?: return false
         if (isAllowlisted(host)) return false
+        val pageHost = if (isMainFrame) host else runCatching {
+            pageUrl?.let { Uri.parse(it).host?.lowercase() }
+        }.getOrNull()
+        if (!pageHost.isNullOrBlank() && isSiteAllowed(pageHost)) return false
 
         // Video VAST/IMA — Temel+
         if (isVideoAdRequest(url, host)) {
             adsBlocked++
+            rememberBlocked(host)
             return true
         }
         // Bahis / iddaa / casino — Temel+
         if (isGamblingAdRequest(url, host, isMainFrame)) {
             adsBlocked++
+            rememberBlocked(host)
             return true
         }
         // EasyList tarzı yol kalıpları — yalnızca alt kaynak (ana belgeyi bozma)
         if (!isMainFrame && level != TrackingProtection.BASIC && isPathAdRequest(url)) {
             adsBlocked++
+            rememberBlocked(host)
             return true
         }
 
@@ -91,8 +103,40 @@ class AdBlockEngine(context: Context) {
         if (isMainFrame && !isPureAdOrTrackerHost(host)) return false
 
         if (matches(host, ANALYTICS) || matches(host, STRICT_EXTRA)) trackersBlocked++ else adsBlocked++
+        rememberBlocked(host)
         return true
     }
+
+    fun recentBlockedHosts(): List<String> = recentBlockedHosts.toList()
+
+    private fun rememberBlocked(host: String) {
+        recentBlockedHosts.remove(host)
+        recentBlockedHosts.addFirst(host)
+        while (recentBlockedHosts.size > 20) recentBlockedHosts.pollLast()
+    }
+
+    fun isSiteAllowed(host: String): Boolean {
+        val normalized = normalizeHost(host)
+        if (normalized.isBlank()) return false
+        return siteAllowlistPrefs.getStringSet(SITE_ALLOWLIST_KEY, emptySet()).orEmpty().any {
+            normalized == it || normalized.endsWith(".$it")
+        }
+    }
+
+    fun setSiteAllowed(host: String, allowed: Boolean) {
+        val normalized = normalizeHost(host)
+        if (normalized.isBlank()) return
+        synchronized(siteAllowlistPrefs) {
+            val updated = siteAllowlistPrefs.getStringSet(SITE_ALLOWLIST_KEY, emptySet())
+                .orEmpty().toMutableSet()
+            if (allowed) updated.add(normalized) else updated.remove(normalized)
+            siteAllowlistPrefs.edit().putStringSet(SITE_ALLOWLIST_KEY, updated).apply()
+        }
+    }
+
+    private fun normalizeHost(host: String): String = host.trim().lowercase()
+        .removePrefix("https://").removePrefix("http://").substringBefore('/')
+        .removePrefix("www.").trimEnd('.')
 
     private fun isPureAdOrTrackerHost(host: String): Boolean =
         matches(host, AD_CORE) ||
@@ -170,6 +214,7 @@ class AdBlockEngine(context: Context) {
     }
 
     companion object {
+        private const val SITE_ALLOWLIST_KEY = "allowed_hosts"
         /** uBO @@ istisnaları — içerik / oturum CDN’leri asla kesilmez */
         private fun isAllowlisted(host: String): Boolean {
             if (isAuthHost(host)) return true

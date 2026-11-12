@@ -83,6 +83,8 @@ data class BrowserUiState(
     val findQuery: String = "",
     val findBarVisible: Boolean = false,
     val pageTextCache: String = "",
+    val recentlyClosedTab: BrowserTab? = null,
+    val pageLoadError: String? = null,
     val assistAnswer: String = "",
     val adsBlocked: Long = 0,
     val trackersBlocked: Long = 0,
@@ -424,6 +426,17 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun snackMessage(msg: String) = snack(msg)
+
+    fun reportPageLoadError(message: String) { _ui.update { it.copy(pageLoadError = message) } }
+    fun clearPageLoadError() { _ui.update { it.copy(pageLoadError = null) } }
+    fun openCurrentPageExternally() {
+        val url = activeTab()?.url?.takeIf { UrlUtils.isHttp(it) } ?: return
+        runCatching {
+            getApplication<Application>().startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }.onFailure { snack("Harici tarayıcı açılamadı") }
+    }
 
     fun deleteQuickAccess(item: com.makay.browser.data.db.QuickAccessEntity) {
         viewModelScope.launch(Dispatchers.IO) {
@@ -796,7 +809,14 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun onPageStarted(url: String) {
         _showScrollFabs.value = false
         patchActive { it.copy(url = url, isLoading = true, progress = 0, title = it.title) }
-        _ui.update { it.copy(addressText = url, siteCertificate = null) }
+        _ui.update {
+            it.copy(
+                addressText = url,
+                siteCertificate = null,
+                pageLoadError = null,
+                pageTextCache = if (url.startsWith("data:text/html", true)) it.pageTextCache else ""
+            )
+        }
     }
 
     fun onSiteCertificate(info: SiteCertificateInfo?) {
@@ -857,6 +877,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 activeTabId = tab.id,
                 addressText = url,
                 pendingLoadUrl = url.ifBlank { null },
+                pageTextCache = "",
+                pageLoadError = null,
                 sheet = BrowserSheet.None
             )
         }
@@ -864,6 +886,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun closeTab(id: String) {
+        val closing = _ui.value.tabs.firstOrNull { it.id == id } ?: return
         clearWebViewState(id)
         _ui.update { state ->
             val remaining = state.tabs.filterNot { it.id == id }
@@ -878,11 +901,36 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 tabs = tabs,
                 activeTabId = active,
                 addressText = activeUrl,
+                recentlyClosedTab = closing,
+                pageLoadError = null,
+                pageTextCache = if (state.activeTabId == id) "" else state.pageTextCache,
                 pendingLoadUrl = if (keep) null else activeUrl.takeIf { it.isNotBlank() },
                 sheet = BrowserSheet.Tabs
             )
         }
         persistSession()
+    }
+
+    fun undoCloseTab() {
+        val tab = _ui.value.recentlyClosedTab ?: return
+        val restored = tab.copy(isLoading = false, progress = 0, canGoBack = false, canGoForward = false)
+        _ui.update { state ->
+            val tabs = state.tabs.filterNot {
+                it.url.isBlank() && (it.title == "Yeni sekme" || it.title == "Hızlı erişim")
+            } + restored
+            state.copy(
+                tabs = tabs,
+                activeTabId = restored.id,
+                addressText = restored.url,
+                pendingLoadUrl = restored.url.takeIf { it.isNotBlank() },
+                recentlyClosedTab = null,
+                pageLoadError = null,
+                pageTextCache = "",
+                sheet = BrowserSheet.Tabs
+            )
+        }
+        persistSession()
+        snack("Sekme yeniden açıldı")
     }
 
     fun closeAllTabs() {
@@ -895,6 +943,9 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 activeTabId = tab.id,
                 addressText = tab.url,
                 pendingLoadUrl = tab.url,
+                recentlyClosedTab = null,
+                pageLoadError = null,
+                pageTextCache = "",
                 sheet = BrowserSheet.None
             )
         }
@@ -909,6 +960,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 activeTabId = id,
                 addressText = tab.url,
                 sheet = BrowserSheet.None,
+                pageLoadError = null,
+                pageTextCache = "",
                 // Canlı WebView veya kayıtlı state varsa yeniden loadUrl yapma
                 pendingLoadUrl = if (keep) null else tab.url.ifBlank { null }
             )
@@ -931,6 +984,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                     activeTabId = tab.id,
                     addressText = tab.url,
                     pendingLoadUrl = tab.url,
+                    recentlyClosedTab = null,
+                    pageTextCache = "",
                     webReloadToken = System.currentTimeMillis()
                 )
             }
@@ -950,6 +1005,9 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                     activeTabId = tab.id,
                     addressText = tab.url,
                     pendingLoadUrl = tab.url,
+                    recentlyClosedTab = null,
+                    pageLoadError = null,
+                    pageTextCache = "",
                     webReloadToken = System.currentTimeMillis()
                 )
             }
@@ -1468,31 +1526,48 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun askAssist(question: String) {
-        val answer = BrowsingAssist.answer(question, _ui.value.pageTextCache)
-        _ui.update { it.copy(assistAnswer = answer, sheet = BrowserSheet.Assist) }
+        if (activeTab()?.url?.let { UrlUtils.isHttp(it) } != true) {
+            snack("Önce bir web sayfası açın")
+            return
+        }
+        val cached = _ui.value.pageTextCache
+        if (cached.isNotBlank()) {
+            _ui.update { it.copy(assistAnswer = BrowsingAssist.answer(question, cached), sheet = BrowserSheet.Assist) }
+            return
+        }
+        pendingAssistQuestion = question
+        pendingAssistSummaryLength = 0
+        awaitingAssistCapture = true
+        _ui.update { it.copy(pendingJs = "JSON.stringify({title:document.title||'',text:document.body?document.body.innerText:''})") }
     }
 
-    fun summarizePage() {
-        enableReaderMode()
-        viewModelScope.launch {
-            var text = _ui.value.pageTextCache
-            var tries = 0
-            while (text.isBlank() && tries < 10) {
-                kotlinx.coroutines.delay(150)
-                text = _ui.value.pageTextCache
-                tries++
-            }
-            val summary = BrowsingAssist.summarize(
-                activeTab()?.title.orEmpty(),
-                text
-            )
-            _ui.update { it.copy(assistAnswer = summary, sheet = BrowserSheet.Assist) }
+    fun explainSelectedText() {
+        if (activeTab()?.url?.let { UrlUtils.isHttp(it) } != true) {
+            snack("Önce bir web sayfasında metin seçin")
+            return
         }
+        awaitingSelectedText = true
+        _ui.update { it.copy(pendingJs = "JSON.stringify({selected:window.getSelection?window.getSelection().toString():'',text:document.body?document.body.innerText:''})") }
+    }
+
+    fun summarizePage(maxSentences: Int = 5) {
+        if (activeTab()?.url?.let { UrlUtils.isHttp(it) } != true) {
+            snack("Önce bir web sayfası açın")
+            return
+        }
+        pendingAssistQuestion = ""
+        pendingAssistSummaryLength = maxSentences.coerceIn(1, 8)
+        awaitingAssistCapture = true
+        _ui.update { it.copy(pendingJs = "JSON.stringify({title:document.title||'',text:document.body?document.body.innerText:''})") }
     }
 
     fun cachePageText(text: String) = _ui.update { it.copy(pageTextCache = text) }
 
     @Volatile private var awaitingHtmlSave = false
+    @Volatile private var awaitingSelectedText = false
+    @Volatile private var awaitingAssistCapture = false
+    @Volatile private var pendingAssistQuestion = ""
+    @Volatile private var pendingAssistSummaryLength = 0
 
     /** WebView'den alınan outerHTML ile çevrimdışı kayıt. */
     fun savePageOffline(html: String? = null) {
@@ -1522,6 +1597,30 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun onJsEvalResult(raw: String?) {
+        if (awaitingSelectedText) {
+            awaitingSelectedText = false
+            val payload = runCatching {
+                org.json.JSONObject(org.json.JSONArray("[$raw]").optString(0))
+            }.getOrNull()
+            val text = payload?.optString("text").orEmpty()
+            val selected = payload?.optString("selected").orEmpty()
+            val answer = BrowsingAssist.explainSelection(selected, text.ifBlank { _ui.value.pageTextCache })
+            _ui.update { it.copy(pageTextCache = text.ifBlank { it.pageTextCache }, assistAnswer = answer, sheet = BrowserSheet.Assist) }
+            return
+        }
+        if (awaitingAssistCapture) {
+            awaitingAssistCapture = false
+            val payload = runCatching {
+                org.json.JSONObject(org.json.JSONArray("[$raw]").optString(0))
+            }.getOrNull()
+            val text = payload?.optString("text").orEmpty()
+            val title = payload?.optString("title").orEmpty().ifBlank { activeTab()?.title.orEmpty() }
+            val answer = if (pendingAssistSummaryLength > 0) {
+                BrowsingAssist.summarize(title, text, pendingAssistSummaryLength)
+            } else BrowsingAssist.answer(pendingAssistQuestion, text)
+            _ui.update { it.copy(pageTextCache = text, assistAnswer = answer, sheet = BrowserSheet.Assist) }
+            return
+        }
         val cleaned = raw?.trim()?.removeSurrounding("\"")
             ?.replace("\\\"", "\"")
             ?.replace("\\n", "\n")
@@ -1607,16 +1706,6 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         snack("VPN durdurma WireGuard uygulamasından yapılır")
     }
 
-    fun signIn(email: String) {
-        accountRepo.signIn(email)
-        snack("Makay hesabı bağlandı")
-    }
-
-    fun signOut() {
-        accountRepo.signOut()
-        snack("Hesaptan çıkıldı")
-    }
-
     fun exportBackup() {
         viewModelScope.launch {
             val file = accountRepo.exportLocalBackup()
@@ -1624,14 +1713,54 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun exportBackupTo(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val json = accountRepo.exportLocalBackupJson()
+                getApplication<Application>().contentResolver.openOutputStream(uri)?.use {
+                    it.write(json.toByteArray(Charsets.UTF_8))
+                } ?: error("Dosya oluşturulamadı")
+            }.onSuccess { snack("Yedek dosyası oluşturuldu") }
+                .onFailure { snack(it.message ?: "Yedek dışa aktarılamadı") }
+        }
+    }
+
+    fun importBackupFrom(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = runCatching {
+                val json = getApplication<Application>().contentResolver.openInputStream(uri)
+                    ?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: error("Dosya okunamadı")
+                accountRepo.importLocalBackupJson(json)
+            }.getOrDefault(false)
+            snack(if (result) "Yer imleri ve Hızlı Erişim yedeğe eklendi" else "Yedek dosyası okunamadı")
+        }
+    }
+
     fun reload() = _ui.update { it.copy(webReloadToken = System.currentTimeMillis(), pendingLoadUrl = activeTab()?.url) }
 
-    fun shouldBlockRequest(url: String, isMainFrame: Boolean = false): Boolean =
-        adBlock.shouldBlock(url, prefs.trackingProtection.value, isMainFrame)
+    fun shouldBlockRequest(url: String, isMainFrame: Boolean = false, pageUrl: String? = null): Boolean =
+        adBlock.shouldBlock(url, prefs.trackingProtection.value, isMainFrame, pageUrl)
+
+    fun activeSiteAdBlockingDisabled(): Boolean {
+        val host = runCatching { Uri.parse(activeTab()?.url.orEmpty()).host }.getOrNull().orEmpty()
+        return host.isNotBlank() && adBlock.isSiteAllowed(host)
+    }
+
+    fun setActiveSiteAdBlockingDisabled(disabled: Boolean) {
+        val host = runCatching { Uri.parse(activeTab()?.url.orEmpty()).host }.getOrNull().orEmpty()
+        if (host.isBlank()) {
+            snack("Geçerli bir web sitesi açık değil")
+            return
+        }
+        adBlock.setSiteAllowed(host, disabled)
+        snack(if (disabled) "$host için engelleme kapatıldı" else "$host için engelleme açıldı")
+        navReload()
+    }
 
     /** Popup / yeni pencere CTA'ları için: bahis–iddaa reklam adresi mi? */
     fun isGamblingAdUrl(url: String): Boolean =
-        prefs.trackingProtection.value != TrackingProtection.OFF && adBlock.isGamblingAdUrl(url)
+        prefs.trackingProtection.value != TrackingProtection.OFF &&
+            !activeSiteAdBlockingDisabled() && adBlock.isGamblingAdUrl(url)
 
     fun reportGamblingAdBlocked() = snack("Bahis / iddaa reklamı engellendi")
 
