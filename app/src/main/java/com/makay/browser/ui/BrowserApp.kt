@@ -339,23 +339,45 @@ fun BrowserApp(viewModel: BrowserViewModel) {
     }
 
     // Samsung: yatay → oynayan video tam ekran; dikey → tam ekrandan çık
+    var cssVideoFullscreen by remember { mutableStateOf(false) }
+    var landscapeFsHandled by remember { mutableStateOf(false) }
     LaunchedEffect(configuration.orientation, videoPlaying, videoFullscreen, isTv) {
         if (isTv) return@LaunchedEffect
         when (configuration.orientation) {
             Configuration.ORIENTATION_PORTRAIT -> {
                 delay(120)
+                landscapeFsHandled = false
                 if (videoFullscreen) viewModel.exitVideoFullscreen()
                 webRef?.evaluateJavascript(VideoFullscreenController.EXIT_FULLSCREEN_JS, null)
+                cssVideoFullscreen = false
             }
             Configuration.ORIENTATION_LANDSCAPE -> {
                 if (!videoPlaying || videoFullscreen) return@LaunchedEffect
+                if (landscapeFsHandled) return@LaunchedEffect
                 val now = System.currentTimeMillis()
                 if (now - lastLandscapeFsAt < 1600L) return@LaunchedEffect
                 lastLandscapeFsAt = now
+                landscapeFsHandled = true
                 delay(180)
-                webRef?.evaluateJavascript(VideoFullscreenController.REQUEST_FULLSCREEN_JS, null)
+                // CSS ile viewport'a yay: oynatıcı kontrolleri WebView içinde
+                // kaldığı için dokunmaya cevap verir (native yüzey siyah kalıyordu).
+                val el = webRef ?: return@LaunchedEffect
+                el.evaluateJavascript(VideoFullscreenController.REQUEST_FULLSCREEN_JS) { res ->
+                    val r = res.orEmpty()
+                    cssVideoFullscreen = r.contains("css") || r.contains("already")
+                }
             }
         }
+    }
+
+    // Video durunca veya immersif moddan çıkınca CSS tam ekranı geri al
+    LaunchedEffect(landscapeVideoImmersive, videoPlaying) {
+        if (cssVideoFullscreen && !landscapeVideoImmersive) {
+            webRef?.evaluateJavascript(VideoFullscreenController.EXIT_FULLSCREEN_JS, null)
+            cssVideoFullscreen = false
+        }
+        // Duraklatınca bir sonraki oynatmada yeniden tam ekran uygulanabilsin
+        if (!videoPlaying) landscapeFsHandled = false
     }
 
     // Samsung: yatay video / native FS süresince tek immersive oturumu.
@@ -411,6 +433,7 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                 isBookmarked = isBookmarked,
                 adsBlocked = ui.adsBlocked,
                 trackersBlocked = ui.trackersBlocked,
+                history = history,
                 focusRequester = omniboxFocus,
                 forceEditToken = if (isTv) ui.focusOmniboxToken else 0L,
                 onEditingChange = { omniboxEditing = it },

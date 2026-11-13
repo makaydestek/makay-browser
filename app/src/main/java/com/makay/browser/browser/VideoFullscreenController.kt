@@ -57,11 +57,14 @@ class VideoFullscreenController(
             )
         }
         decor.addView(host)
+        // elevation KULLANMA: SurfaceView'lı görünümlerde elevation, yüzeyi
+        // siyah katmanın arkasına düşürüp "siyah ekran + çalışmayan kontroller"
+        // üretiyor. bringToFront() z-sırası için yeterli.
         host.bringToFront()
-        host.elevation = 64f
         view.isFocusable = true
         view.isFocusableInTouchMode = true
         view.requestFocus()
+        view.keepScreenOn = true
         container = host
         // Sistem çubuklarını BrowserApp hideBrowserChrome ile yönetir;
         // burada da uygula (portrait FS / erken geçiş).
@@ -83,6 +86,7 @@ class VideoFullscreenController(
         callback = null
 
         runCatching {
+            view?.keepScreenOn = false
             (view?.parent as? ViewGroup)?.removeView(view)
             (host?.parent as? ViewGroup)?.removeView(host)
         }
@@ -113,111 +117,148 @@ class VideoFullscreenController(
 
     companion object {
         /**
-         * Yatay çevirince oynayan videoyu tam ekrana al.
-         * 1) Sitenin kendi tam ekran düğmesi (kontroller korunur)
-         * 2) HTML5 video.requestFullscreen + controls
+         * Yatay çevirince oynayan videoyu tam ekran boyutuna getir.
+         *
+         * ÖNEMLİ: `video.requestFullscreen()` / site tam ekran düğmesi ÇAĞRILMAZ.
+         * O yol WebChromeClient.onShowCustomView üzerinden native yüzey katmanı
+         * açıyor; bu katman siyah kalıp oynatıcı kontrolleri (durdur/başlat/ileri/
+         * geri) erişilemez oluyordu. Bunun yerine oynatıcı kapsayıcısı CSS ile
+         * viewport'a yayılır: kontroller DOM içinde, WebView içinde kalır ve
+         * dokunmaya cevap verir.
          */
         const val REQUEST_FULLSCREEN_JS = """
 (function(){
   try {
-    if (document.fullscreenElement || document.webkitFullscreenElement) return 'already';
     if (document.documentElement.getAttribute('data-makay-video-fs') === '1') return 'already';
-    var btnSel = [
-      'button[aria-label*="Full screen" i]',
-      'button[aria-label*="Fullscreen" i]',
-      'button[aria-label*="Tam ekran" i]',
-      'button[title*="Full screen" i]',
-      'button[title*="Tam ekran" i]',
-      '.ytp-fullscreen-button',
-      '.vjs-fullscreen-control',
-      '.jw-icon-fullscreen',
-      '[data-fullscreen-button]',
-      'button.fullscreen',
-      '.plyr__control--fullscreen',
-      '[class*="fullscreen"][role="button"]'
-    ];
-    for (var s = 0; s < btnSel.length; s++) {
-      try {
-        var nodes = document.querySelectorAll(btnSel[s]);
-        for (var n = 0; n < nodes.length; n++) {
-          var b = nodes[n];
-          if (!b) continue;
-          var st = window.getComputedStyle(b);
-          if (st && (st.display === 'none' || st.visibility === 'hidden')) continue;
-          b.click();
-          return 'btn';
-        }
-      } catch (e1) {}
-    }
     var list = document.querySelectorAll('video');
+    var arr = [];
+    var i;
+    for (i = 0; i < list.length; i++) arr.push(list[i]);
+    if (!arr.length) {
+      // Shadow DOM içindeki oynatıcılar (bazı siteler)
+      try {
+        var allEls = document.querySelectorAll('*');
+        for (i = 0; i < allEls.length; i++) {
+          var sr = allEls[i] && allEls[i].shadowRoot;
+          if (!sr) continue;
+          var inner = sr.querySelectorAll('video');
+          for (var k = 0; k < inner.length; k++) arr.push(inner[k]);
+        }
+      } catch (eS) {}
+    }
     var v = null;
-    for (var i = 0; i < list.length; i++) {
-      var cand = list[i];
-      if (!cand) continue;
-      if (!cand.paused && cand.readyState > 1) { v = cand; break; }
+    for (i = 0; i < arr.length; i++) {
+      var cand = arr[i];
+      if (cand && !cand.paused && cand.readyState > 1) { v = cand; break; }
     }
     if (!v) {
-      for (var j = 0; j < list.length; j++) {
-        var c2 = list[j];
+      for (i = 0; i < arr.length; i++) {
+        var c2 = arr[i];
         if (!c2) continue;
-        var r = c2.getBoundingClientRect();
-        if (r.width >= 80 && r.height >= 45) { v = c2; break; }
+        var r2 = c2.getBoundingClientRect();
+        if (r2.width >= 80 && r2.height >= 45) { v = c2; break; }
       }
     }
     if (!v) return 'none';
-    try { v.controls = true; v.setAttribute('controls', 'controls'); } catch (e2) {}
-    try {
-      if (v.requestFullscreen) { v.requestFullscreen(); return 'ok'; }
-      if (v.webkitRequestFullscreen) { v.webkitRequestFullscreen(); return 'ok'; }
-      if (v.webkitEnterFullscreen) { v.webkitEnterFullscreen(); return 'ok'; }
-    } catch (e3) {}
-    // Native FS yoksa: videoyu viewport'a yay (letterbox kalmasın)
-    try {
-      if (!v.__makayFsStyle) {
-        v.__makayFsStyle = {
-          position: v.style.position, left: v.style.left, top: v.style.top,
-          width: v.style.width, height: v.style.height, zIndex: v.style.zIndex,
-          maxWidth: v.style.maxWidth, maxHeight: v.style.maxHeight,
-          objectFit: v.style.objectFit, background: v.style.background
-        };
+    try { v.controls = true; v.setAttribute('controls', 'controls'); } catch (e1) {}
+    function snapshot(el){
+      if (!el || el.__makayFsStyle) return;
+      var s = el.style;
+      el.__makayFsStyle = {
+        position: s.position, left: s.left, top: s.top,
+        width: s.width, height: s.height,
+        maxWidth: s.maxWidth, maxHeight: s.maxHeight,
+        zIndex: s.zIndex, objectFit: s.objectFit,
+        background: s.background, margin: s.margin, transform: s.transform
+      };
+    }
+    // Video + oynatıcı kontrollerini kapsayan en küçük kapsayıcıyı seç
+    var node = v, target = v;
+    for (i = 0; i < 6; i++) {
+      var p = node.parentElement;
+      if (!p) {
+        try {
+          var rn = node.getRootNode();
+          if (rn && rn.host) p = rn.host;
+        } catch (eH) {}
       }
-      v.style.position = 'fixed';
-      v.style.left = '0';
-      v.style.top = '0';
-      v.style.width = '100vw';
-      v.style.height = '100vh';
-      v.style.maxWidth = '100vw';
-      v.style.maxHeight = '100vh';
-      v.style.zIndex = '2147483646';
+      if (!p) break;
+      var tag = p.tagName;
+      if (tag === 'BODY' || tag === 'HTML') break;
+      var r = p.getBoundingClientRect();
+      if (r.width < 160 || r.height < 90) break;
+      if (r.width > window.innerWidth * 1.3) break;
+      if (r.height > window.innerHeight * 1.2) break;
+      target = p;
+      var hasControls = false;
+      try {
+        hasControls = !!p.querySelector('button, [role="slider"], [class*="control" i]');
+      } catch (e2) {}
+      if (hasControls) break;
+      node = p;
+    }
+    snapshot(target);
+    if (target !== v) snapshot(v);
+    try {
+      target.style.position = 'fixed';
+      target.style.left = '0';
+      target.style.top = '0';
+      target.style.width = '100vw';
+      target.style.height = '100vh';
+      target.style.maxWidth = '100vw';
+      target.style.maxHeight = '100vh';
+      target.style.zIndex = '2147483646';
+      target.style.background = '#000';
+      target.style.margin = '0';
+      target.style.transform = 'none';
+      v.style.width = '100%';
+      v.style.height = '100%';
+      v.style.maxWidth = '100%';
+      v.style.maxHeight = '100%';
       v.style.objectFit = 'contain';
       v.style.background = '#000';
       document.documentElement.setAttribute('data-makay-video-fs', '1');
+      // Oynatıcı yerleşimini yeniden hesaplasın (kontroller doğru konumlansın)
+      try { window.dispatchEvent(new Event('resize')); } catch (e4) {}
       return 'css';
-    } catch (e4) { return 'unsupported'; }
+    } catch (e3) { return 'unsupported'; }
   } catch (e) { return 'err'; }
 })();
 """
 
-        /** Dikey dönüşte CSS tam ekran yedeğini ve HTML fullscreen'i temizle. */
+        /** Dikey dönüşte / video durunca CSS tam ekran yedeğini geri al. */
         const val EXIT_FULLSCREEN_JS = """
 (function(){
   try {
-    if (document.exitFullscreen) document.exitFullscreen();
-    else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+    if (document.fullscreenElement || document.webkitFullscreenElement) {
+      try {
+        if (document.exitFullscreen) document.exitFullscreen();
+        else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+      } catch (e0) {}
+    }
   } catch (e) {}
   try {
-    var list = document.querySelectorAll('video');
-    for (var i = 0; i < list.length; i++) {
-      var v = list[i];
-      if (!v || !v.__makayFsStyle) continue;
-      var o = v.__makayFsStyle;
-      v.style.position = o.position; v.style.left = o.left; v.style.top = o.top;
-      v.style.width = o.width; v.style.height = o.height; v.style.zIndex = o.zIndex;
-      v.style.maxWidth = o.maxWidth; v.style.maxHeight = o.maxHeight;
-      v.style.objectFit = o.objectFit; v.style.background = o.background;
-      try { delete v.__makayFsStyle; } catch (e2) { v.__makayFsStyle = null; }
+    function restoreAll(root){
+      var all = root.querySelectorAll('*');
+      for (var i = 0; i < all.length; i++) {
+        var el = all[i];
+        if (!el) continue;
+        if (el.__makayFsStyle) {
+          var o = el.__makayFsStyle;
+          el.style.position = o.position; el.style.left = o.left; el.style.top = o.top;
+          el.style.width = o.width; el.style.height = o.height;
+          el.style.maxWidth = o.maxWidth; el.style.maxHeight = o.maxHeight;
+          el.style.zIndex = o.zIndex; el.style.objectFit = o.objectFit;
+          el.style.background = o.background; el.style.margin = o.margin;
+          el.style.transform = o.transform;
+          el.__makayFsStyle = null;
+        }
+        if (el.shadowRoot) { try { restoreAll(el.shadowRoot); } catch (e5) {} }
+      }
     }
+    restoreAll(document);
     document.documentElement.removeAttribute('data-makay-video-fs');
+    try { window.dispatchEvent(new Event('resize')); } catch (e4) {}
   } catch (e3) {}
   return 'ok';
 })();
