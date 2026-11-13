@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -393,6 +394,9 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                 if (hideBrowserChrome) Modifier
                 else Modifier.statusBarsPadding().navigationBarsPadding()
             )
+            // Edge-to-edge pencerede IME insetini tüketip WebView görüntü alanını klavyenin
+            // üstünde bırak. Android WebView odaklanan giriş alanını bu küçülen alanda kaydırır.
+            .then(if (!isTv && !hideBrowserChrome) Modifier.imePadding() else Modifier)
     ) {
         Column(Modifier.fillMaxSize()) {
             if (!hideBrowserChrome) {
