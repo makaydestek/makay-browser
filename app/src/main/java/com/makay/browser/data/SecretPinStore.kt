@@ -37,18 +37,59 @@ class SecretPinStore private constructor(context: Context) {
         legacy.edit().remove(LEGACY_KEY).apply()
     }
 
+    // D19: Brute-force kilidi — düz (şifresiz) prefs: kilit durumu PIN'den
+    // bağımsız okunmalı ve uygulama yeniden başlasa da sürmeli.
+    private val lockPrefs = app.getSharedPreferences("secret_pin_lock", Context.MODE_PRIVATE)
+
+    /** D19: Kalan kilit süresi (ms). 0 = kilit yok. */
+    fun lockRemainingMs(): Long {
+        val until = lockPrefs.getLong(KEY_LOCK_UNTIL, 0L)
+        return (until - System.currentTimeMillis()).coerceAtLeast(0L)
+    }
+
     fun checkPassword(pin: String): Boolean {
-        val saltB64 = secure.getString(KEY_SALT, null) ?: return false
-        val hashB64 = secure.getString(KEY_HASH, null) ?: return false
-        val salt = runCatching { Base64.decode(saltB64, Base64.NO_WRAP) }.getOrNull() ?: return false
-        val expected = runCatching { Base64.decode(hashB64, Base64.NO_WRAP) }.getOrNull() ?: return false
-        val actual = hash(pin.trim(), salt)
-        return slowEquals(expected, actual)
+        // Kilitliyken deneme yapılmaz (PBKDF2 maliyeti de atlanır)
+        if (lockRemainingMs() > 0) return false
+        val saltB64 = secure.getString(KEY_SALT, null)
+        val hashB64 = secure.getString(KEY_HASH, null)
+        val salt = saltB64?.let { runCatching { Base64.decode(it, Base64.NO_WRAP) }.getOrNull() }
+        val expected = hashB64?.let { runCatching { Base64.decode(it, Base64.NO_WRAP) }.getOrNull() }
+        val ok = salt != null && expected != null &&
+            slowEquals(expected, hash(pin.trim(), salt))
+        if (ok) {
+            // Doğru PIN — sayaç ve kilit sıfırlanır
+            lockPrefs.edit().remove(KEY_ATTEMPTS).remove(KEY_LOCK_UNTIL).apply()
+        } else {
+            registerFailure()
+        }
+        return ok
+    }
+
+    /**
+     * D19: 5 hata → 30 sn, 10 hata → 5 dk, 15 hata → 30 dk.
+     * 4 haneli PIN dakikalar içinde denenebiliyordu.
+     */
+    private fun registerFailure() {
+        val attempts = lockPrefs.getInt(KEY_ATTEMPTS, 0) + 1
+        val lockMs = when {
+            attempts >= 15 -> 30L * 60_000L
+            attempts >= 10 -> 5L * 60_000L
+            attempts >= 5 -> 30_000L
+            else -> 0L
+        }
+        lockPrefs.edit()
+            .putInt(KEY_ATTEMPTS, attempts)
+            .putLong(
+                KEY_LOCK_UNTIL,
+                if (lockMs > 0) System.currentTimeMillis() + lockMs else 0L
+            )
+            .apply()
     }
 
     fun clearPassword() {
         secure.edit().remove(KEY_SALT).remove(KEY_HASH).apply()
         legacy.edit().remove(LEGACY_KEY).apply()
+        lockPrefs.edit().remove(KEY_ATTEMPTS).remove(KEY_LOCK_UNTIL).apply()
     }
 
     private fun migrateLegacyPlaintextIfNeeded() {
@@ -85,6 +126,8 @@ class SecretPinStore private constructor(context: Context) {
         private const val KEY_SALT = "secret_pin_salt"
         private const val KEY_HASH = "secret_pin_hash"
         private const val LEGACY_KEY = "secret_pin"
+        private const val KEY_ATTEMPTS = "pin_attempts"
+        private const val KEY_LOCK_UNTIL = "pin_lock_until"
         private const val SALT_BYTES = 16
         private const val ITERATIONS = 120_000
         private const val KEY_BITS = 256

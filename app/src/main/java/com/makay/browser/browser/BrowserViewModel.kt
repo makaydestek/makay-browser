@@ -21,6 +21,7 @@ import com.makay.browser.data.TrackingProtection
 import com.makay.browser.data.db.BookmarkEntity
 import com.makay.browser.data.db.BrowserDatabase
 import com.makay.browser.data.db.HistoryEntity
+import com.makay.browser.data.db.LikeEscape
 import com.makay.browser.data.db.QuickAccessEntity
 import com.makay.browser.data.db.SavedPageEntity
 import com.makay.browser.data.db.TabGroupEntity
@@ -34,6 +35,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
@@ -91,9 +94,17 @@ data class BrowserUiState(
     val snackbar: String? = null,
     val pendingLoadUrl: String? = null,
     val pendingJs: String? = null,
+    /** Sayfa bitişinde enjekte edilen yardımcı script'ler — kullanıcı isteklerini EZEZ (O2). */
+    val pendingHelperJs: String? = null,
     val pendingFind: String? = null,
     val pendingFindNav: String? = null,
+    /**
+     * D3: Aynı değerli komut StateFlow tarafından yutuluyordu (hızlı çift
+     * dokunuşta tek adım) — jeton her komutta değişir, efekt yeniden çalışır.
+     */
+    val pendingFindNavToken: Long = 0,
     val pendingNav: String? = null,
+    val pendingNavToken: Long = 0,
     val webReloadToken: Long = 0,
     val linkContext: LinkContext? = null,
     val focusOmniboxToken: Long = 0,
@@ -153,10 +164,23 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     private val historyQuery = MutableStateFlow("")
     @OptIn(ExperimentalCoroutinesApi::class)
-    val history = historyQuery.flatMapLatest { q ->
-        val since = System.currentTimeMillis() - prefs.historyDays.value * 86_400_000L
-        if (q.isBlank()) db.history().observeRecent(since)
-        else db.history().search(q.trim())
+    val history = combine(historyQuery, prefs.historyDays) { q, days -> q.trim() to days }
+        .flatMapLatest { (q, days) ->
+            // D2: "Geçmişi tut" süresi değişince liste yeni kesim tarihine göre tazelenir
+            val since = System.currentTimeMillis() - days * 86_400_000L
+            if (q.isEmpty()) db.history().observeRecent(since)
+            // D27: %/_ joker kaçışı — "%%" araması artık tüm kayıtları çekmiyor
+            else db.history().search(LikeEscape.escape(q))
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /**
+     * O22: Adres çubuğu önerileri geçmiş sayfasının arama sorgusundan BAĞIMSIZ —
+     * "xyz" aratıp kapatınca öneriler filtreli kalmıyordu.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val omniboxHistory = prefs.historyDays.flatMapLatest { days ->
+        val since = System.currentTimeMillis() - days * 86_400_000L
+        db.history().observeRecent(since)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     val quickAccess = db.quickAccess().observe()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -244,6 +268,9 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun saveWebViewState(tabId: String, bundle: Bundle) {
+        // O5: destroy sırasındaki geri kayıt, kapatılmış sekmenin Bundle'ını
+        // geri getiriyordu (bellek sızıntısı + gizli sekme URL'lerinin RAM'de kalması).
+        if (_ui.value.tabs.none { it.id == tabId }) return
         webViewStates[tabId] = bundle
     }
 
@@ -285,7 +312,11 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                         url = home,
                         isLoading = home.isNotBlank(),
                         progress = 0,
-                        title = if (home.isBlank()) "Hızlı erişim" else "Ana sayfa"
+                        title = if (home.isBlank()) "Hızlı erişim" else "Ana sayfa",
+                        // K2: Ana sayfa boşken (hızlı erişim) geri/ileri geçmişi yok sayılır;
+                        // aksi halde bayat `canGoBack` geri tuşunu yanlış aktif tutuyordu.
+                        canGoBack = false,
+                        canGoForward = false
                     )
                 } else t
             }
@@ -293,6 +324,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 tabs = tabs,
                 addressText = home,
                 pendingLoadUrl = home,
+                // K2: Askıda kalmış geri/ileri talebi bir sonraki WebView'e sıçramasın
+                pendingNav = null,
                 sheet = BrowserSheet.None,
                 findBarVisible = false,
                 webReloadToken = System.currentTimeMillis()
@@ -373,6 +406,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                     includeDownloadsMeta = downloadsMeta,
                     includeCache = cache
                 )
+                // O17: DB geçmişle birlikte canlı WebView geri/ileri listeleri de
+                if (history) notifyWebHistoryCleared()
             }
             if (cache) BrowsingDataCleaner.clearCache(getApplication())
             snack("Tarama verileri temizlendi")
@@ -522,6 +557,40 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         if (_videoPlaying.value != playing) _videoPlaying.value = playing
     }
 
+    /** O13: Sekme bazlı oynatma durumu — yalnız aktif sekme global state'i etkiler. */
+    private val videoPlayingTabs =
+        java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
+    fun setVideoPlayingForTab(tabId: String, playing: Boolean) {
+        if (tabId.isEmpty()) {
+            setVideoPlaying(playing)
+            return
+        }
+        if (playing) videoPlayingTabs.add(tabId) else videoPlayingTabs.remove(tabId)
+        if (tabId == _ui.value.activeTabId) setVideoPlaying(playing)
+    }
+
+    /** Sekme değişiminde yeni aktif sekmenin bilinen oynatma durumuna geç. */
+    fun syncVideoPlayingForActiveTab() {
+        setVideoPlaying(videoPlayingTabs.contains(_ui.value.activeTabId))
+    }
+
+    /** O11: JS failRestore — CSS tam ekran sayfada geri alındı (bayrak senkronu). */
+    private val _videoFsRestoreToken = MutableStateFlow(0L)
+    val videoFsRestoreToken: StateFlow<Long> = _videoFsRestoreToken.asStateFlow()
+
+    fun notifyCssFsRestored() {
+        _videoFsRestoreToken.value = _videoFsRestoreToken.value + 1
+    }
+
+    /** O17: Geçmiş silinince havuzdaki WebView'lerin geri/ileri listesi de temizlenir. */
+    private val _webClearHistoryToken = MutableStateFlow(0L)
+    val webClearHistoryToken: StateFlow<Long> = _webClearHistoryToken.asStateFlow()
+
+    private fun notifyWebHistoryCleared() {
+        _webClearHistoryToken.value = System.currentTimeMillis()
+    }
+
     fun setVideoFullscreen(active: Boolean) {
         if (_videoFullscreen.value != active) _videoFullscreen.value = active
     }
@@ -553,6 +622,20 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun dismissPasswordOffer() = _ui.update { it.copy(passwordOffer = null) }
     fun dismissPasswordSave() = _ui.update { it.copy(passwordSave = null) }
 
+    /**
+     * D24: Şifre teklifi/doldurma/kayıt yalnız GÜVENLİ kökenlerde —
+     * `http://` sayfalarda (localhost cleartext hariç) parola işlemi yapılmaz.
+     */
+    private fun isSecurePasswordOrigin(url: String): Boolean {
+        if (!UrlUtils.isHttp(url)) return false
+        val u = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+        if (u.scheme.equals("https", true)) return true
+        val host = u.host?.lowercase(Locale.US) ?: return false
+        // Yalnızca localhost cleartext'e izin veriliyor (network_security_config)
+        return host == "localhost" || host.endsWith(".localhost") ||
+            host == "127.0.0.1" || host == "::1" || host == "[::1]" || host == "0.0.0.0"
+    }
+
     fun onPasswordFieldFocused() {
         if (_ui.value.secretMode) return
         if (_ui.value.passwordOffer != null || _ui.value.passwordSave != null) return
@@ -563,7 +646,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         if (_ui.value.secretMode) return
         if (!prefs.savePasswords.value) return
         val page = activeTab()?.url.orEmpty()
-        if (!UrlUtils.isHttp(page)) return
+        // D24: http kökeninde parola kaydı önerilmez (kökende çalınabilir)
+        if (!isSecurePasswordOrigin(page)) return
         val pageHost = Uri.parse(page).host?.lowercase(Locale.US)?.removePrefix("www.") ?: return
         if (!bridgeOrigin.isNullOrBlank()) {
             val originHost = runCatching { Uri.parse(bridgeOrigin).host?.lowercase(Locale.US)?.removePrefix("www.") }
@@ -587,7 +671,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun acceptsPasswordBridge(): Boolean {
         if (_ui.value.secretMode || !prefs.savePasswords.value) return false
         val url = activeTab()?.url.orEmpty()
-        if (!UrlUtils.isHttp(url)) return false
+        // D24: Form köprüsü yalnız güvenli kökenlerde çalışır
+        if (!isSecurePasswordOrigin(url)) return false
         // Google/Apple hesap sayfalarında form köprüsü SSO akışını bozmasın
         val host = runCatching { Uri.parse(url).host?.lowercase(Locale.US) }.getOrNull().orEmpty()
         if (host == "accounts.google.com" || host.endsWith(".accounts.google.com") ||
@@ -604,12 +689,32 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     fun offerPasswordsIfAny() {
         if (_ui.value.secretMode) return
+        // D24: http kökeninde kayıtlı şifreler teklif edilmez
+        if (!isSecurePasswordOrigin(activeTab()?.url.orEmpty())) return
         val list = credentialsForActivePage()
         if (list.isEmpty()) return
         _ui.update { it.copy(passwordOffer = PasswordOffer(list)) }
     }
 
     fun fillPassword(cred: SavedCredential) {
+        // O19: Doldurma anında host yeniden doğrulanır — open-redirect ile
+        // başka bir sayfaya kayıtlı şifre enjekte edilemesin.
+        val page = activeTab()?.url.orEmpty()
+        // D24: Güvenli olmayan (http) kökenlerde şifre doldurulmaz
+        if (!isSecurePasswordOrigin(page)) {
+            snack("Bu sayfa güvenli değil (http) — şifre doldurulmadı")
+            _ui.update { it.copy(passwordOffer = null) }
+            return
+        }
+        val pageHost = runCatching {
+            Uri.parse(page).host?.lowercase(Locale.US)?.removePrefix("www.")
+        }.getOrNull().orEmpty()
+        val targetHost = cred.host.lowercase(Locale.US).removePrefix("www.")
+        if (pageHost != targetHost && !pageHost.endsWith(".$targetHost")) {
+            snack("Şifre bu sayfaya doldurulamıyor (site eşleşmiyor)")
+            _ui.update { it.copy(passwordOffer = null) }
+            return
+        }
         val userLit = JSONObject.quote(cred.username)
         val passLit = JSONObject.quote(cred.password)
         val js = """
@@ -670,6 +775,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     fun credentialsForActivePage(): List<SavedCredential> {
         val url = activeTab()?.url.orEmpty()
+        // D24: Yalnız güvenli kökenlerde kimlik bilgisi listelenir
+        if (!isSecurePasswordOrigin(url)) return emptyList()
         return passwordVault.findForUrl(url)
     }
 
@@ -691,6 +798,11 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openVideoPip() {
+        // O3: boş sekmede bekleyen script bir sonraki sayfaya sıçramasın
+        if (activeTab()?.url?.let { UrlUtils.isHttp(it) } != true) {
+            snack("Önce bir web sayfası açın")
+            return
+        }
         _ui.update { it.copy(pendingJs = VideoDetectScript.EXTRACT, sheet = BrowserSheet.None) }
     }
 
@@ -770,11 +882,20 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun clearSnackbar() = _ui.update { it.copy(snackbar = null) }
     fun consumePendingLoad() = _ui.update { it.copy(pendingLoadUrl = null) }
     fun consumePendingJs() = _ui.update { it.copy(pendingJs = null) }
+    fun consumePendingHelperJs() = _ui.update { it.copy(pendingHelperJs = null) }
     fun consumePendingFind() = _ui.update { it.copy(pendingFind = null) }
     fun consumePendingNav() = _ui.update { it.copy(pendingNav = null) }
-    fun navBack() = _ui.update { it.copy(pendingNav = "back") }
-    fun navForward() = _ui.update { it.copy(pendingNav = "forward") }
-    fun navReload() = _ui.update { it.copy(pendingNav = "reload") }
+    /** D3: Aynı değerli komut tekrarı StateFlow'da yutulmasın — jeton her adımda değişir. */
+    private val pendingCmdSeq = java.util.concurrent.atomic.AtomicLong(0)
+    fun navBack() = _ui.update {
+        it.copy(pendingNav = "back", pendingNavToken = pendingCmdSeq.incrementAndGet())
+    }
+    fun navForward() = _ui.update {
+        it.copy(pendingNav = "forward", pendingNavToken = pendingCmdSeq.incrementAndGet())
+    }
+    fun navReload() = _ui.update {
+        it.copy(pendingNav = "reload", pendingNavToken = pendingCmdSeq.incrementAndGet())
+    }
 
     fun activeTab(): BrowserTab? {
         val s = _ui.value
@@ -789,6 +910,15 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun loadUrl(url: String) {
+        // Savunma derinliği (K1): çalıştırılabilir/yerel şemalar hiçbir kaynaktan
+        // (intent, yer imi, menü) yüklenemez — javascript: o anki sayfanın bağlamında
+        // çalışıp oturum çalabilir.
+        val probe = url.trim()
+        if (probe.startsWith("javascript:", true) ||
+            probe.startsWith("vbscript:", true) ||
+            probe.startsWith("file:", true) ||
+            probe.startsWith("content:", true)
+        ) return
         val cleaned = if (prefs.trackingProtection.value != TrackingProtection.OFF) {
             UrlUtils.stripTrackingParams(url)
         } else url
@@ -808,13 +938,58 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     fun onPageStarted(url: String) {
         _showScrollFabs.value = false
+        // O6: Gizli oturumda ziyaret edilen kökenler çıkışta hedefli temizlenir
+        trackSecretOrigin(url)
+        // O2: Sayfa değişti — eski sayfaya ait bekleyen JS istekleri geçersiz
+        awaitingHtmlSave = false
+        awaitingSelectedText = false
+        awaitingAssistCapture = false
         patchActive { it.copy(url = url, isLoading = true, progress = 0, title = it.title) }
         _ui.update {
             it.copy(
                 addressText = url,
                 siteCertificate = null,
                 pageLoadError = null,
+                pendingJs = null,
+                // O19: Navigasyonda şifre teklifleri temizlenmiyordu — açık kalan
+                // teklif/kayıt penceresi yeni sayfaya yanlışlıkla uygulanabiliyordu.
+                passwordOffer = null,
+                passwordSave = null,
                 pageTextCache = if (url.startsWith("data:text/html", true)) it.pageTextCache else ""
+            )
+        }
+    }
+
+    /** O1: Arka planda biten sayfa — yalnız o sekmeyi güncelle, global durumu değil. */
+    fun onPageStartedBackground(tabId: String, url: String) {
+        trackSecretOrigin(url)
+        _ui.update { state ->
+            state.copy(
+                tabs = state.tabs.map { t ->
+                    if (t.id == tabId) t.copy(url = url, isLoading = true, progress = 0) else t
+                }
+            )
+        }
+    }
+
+    /** O1: Arka planda biten sayfa — `isLoading`'ı kapat (aksi halde takılı kalıyordu). */
+    fun onPageFinishedBackground(tabId: String) {
+        _ui.update { state ->
+            state.copy(
+                tabs = state.tabs.map { t ->
+                    if (t.id == tabId) t.copy(isLoading = false, progress = 100) else t
+                }
+            )
+        }
+    }
+
+    /** O1: Arka planda gezinme durumu (geri/ileri) — o sekmenin bayrağını güncelle. */
+    fun onNavigationStateBackground(tabId: String, canBack: Boolean, canForward: Boolean) {
+        _ui.update { state ->
+            state.copy(
+                tabs = state.tabs.map { t ->
+                    if (t.id == tabId) t.copy(canGoBack = canBack, canGoForward = canForward) else t
+                }
             )
         }
     }
@@ -908,6 +1083,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 sheet = BrowserSheet.Tabs
             )
         }
+        videoPlayingTabs.remove(id)
+        syncVideoPlayingForActiveTab()
         persistSession()
     }
 
@@ -915,9 +1092,14 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         val tab = _ui.value.recentlyClosedTab ?: return
         val restored = tab.copy(isLoading = false, progress = 0, canGoBack = false, canGoForward = false)
         _ui.update { state ->
-            val tabs = state.tabs.filterNot {
-                it.url.isBlank() && (it.title == "Yeni sekme" || it.title == "Hızlı erişim")
-            } + restored
+            // D1: Yalnız otomatik oluşan BOŞ yer tutucu sekme kaldırılır —
+            // kullanıcının kendi boş sekmeleri geri alımda silinmiyordu.
+            val current = state.tabs
+            val placeholderOnly = current.size == 1 &&
+                current[0].url.isBlank() &&
+                (current[0].title == "Yeni sekme" || current[0].title == "Hızlı erişim")
+            val base = if (placeholderOnly) emptyList() else current
+            val tabs = base + restored
             state.copy(
                 tabs = tabs,
                 activeTabId = restored.id,
@@ -962,63 +1144,165 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 sheet = BrowserSheet.None,
                 pageLoadError = null,
                 pageTextCache = "",
+                // K2/O14: Askıda kalmış geri/ileri/tam ekran talebi yeni sekmede uygulanmasın
+                pendingNav = null,
                 // Canlı WebView veya kayıtlı state varsa yeniden loadUrl yapma
                 pendingLoadUrl = if (keep) null else tab.url.ifBlank { null }
             )
         }
+        // O13: Yeni aktif sekmenin oynatma durumuna geç (eskisinin "çalıyor" bayrağı
+        // kalırsa rotasyonda olmayan bir video tam ekranı tetiklenirdi)
+        syncVideoPlayingForActiveTab()
         persistSession()
     }
 
     fun toggleSecretMode(enable: Boolean) {
         if (!enable) {
-            viewModelScope.launch(Dispatchers.IO) { db.history().clearSecret() }
-            clearSecretWebData()
-            clearClipboardQuietly()
-            webViewStates.clear()
-            liveWebViews.clear()
-            val tab = homeTab(secret = false)
-            _ui.update {
-                it.copy(
-                    secretMode = false,
-                    tabs = listOf(tab),
-                    activeTabId = tab.id,
-                    addressText = tab.url,
-                    pendingLoadUrl = tab.url,
-                    recentlyClosedTab = null,
-                    pageTextCache = "",
-                    webReloadToken = System.currentTimeMillis()
-                )
+            viewModelScope.launch {
+                withContext(Dispatchers.IO) {
+                    db.history().clearSecret()
+                    // O6: önce gizli oturumun çerezleri atılır, ardından normal
+                    // oturumun girişleri geri yüklenir (global wipe tek başına
+                    // normal oturumdaki tüm girişleri kalıcı siliyordu).
+                    wipeAllCookies()
+                    restoreNormalCookies()
+                    clearSecretOriginStorage()
+                }
+                clearClipboardQuietly()
+                webViewStates.clear()
+                liveWebViews.clear()
+                val tab = homeTab(secret = false)
+                _ui.update {
+                    it.copy(
+                        secretMode = false,
+                        tabs = listOf(tab),
+                        activeTabId = tab.id,
+                        addressText = tab.url,
+                        pendingLoadUrl = tab.url,
+                        recentlyClosedTab = null,
+                        pageTextCache = "",
+                        webReloadToken = System.currentTimeMillis()
+                    )
+                }
+                persistSession()
             }
-            persistSession()
         } else {
-            // Normal oturum çerezlerinin gizli moda sızmasını kes (KVKK izolasyon bandajı)
             persistSession()
-            clearSecretWebData()
-            sessionStore.clear()
-            webViewStates.clear()
-            liveWebViews.clear()
-            val tab = homeTab(secret = true)
-            _ui.update {
-                it.copy(
-                    secretMode = true,
-                    tabs = listOf(tab),
-                    activeTabId = tab.id,
-                    addressText = tab.url,
-                    pendingLoadUrl = tab.url,
-                    recentlyClosedTab = null,
-                    pageLoadError = null,
-                    pageTextCache = "",
-                    webReloadToken = System.currentTimeMillis()
-                )
+            viewModelScope.launch {
+                // O6: normal çerezler yedeklenip temizlenir — gizli oturum tertemiz
+                // başlar, çıkışta normal girişler aynen geri gelir.
+                withContext(Dispatchers.IO) { snapshotAndWipeNormalCookies() }
+                sessionStore.clear()
+                webViewStates.clear()
+                liveWebViews.clear()
+                val tab = homeTab(secret = true)
+                _ui.update {
+                    it.copy(
+                        secretMode = true,
+                        tabs = listOf(tab),
+                        activeTabId = tab.id,
+                        addressText = tab.url,
+                        pendingLoadUrl = tab.url,
+                        recentlyClosedTab = null,
+                        pageLoadError = null,
+                        pageTextCache = "",
+                        webReloadToken = System.currentTimeMillis()
+                    )
+                }
             }
         }
     }
 
-    private fun clearSecretWebData() {
+    // ---- O6: gizli oturum çerez / depolama izolasyonu ----
+
+    /** Girişte yedeklenen normal oturum çerezleri: url → "ad=değer; ad2=değer2". */
+    @Volatile
+    private var secretCookieBackup: Map<String, String> = emptyMap()
+
+    /** Gizli oturumda ziyaret edilen kökenler — çıkışta yalnız onlar temizlenir. */
+    private val secretOrigins =
+        java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
+    private suspend fun snapshotAndWipeNormalCookies() {
+        val cm = CookieManager.getInstance()
+        val hosts = linkedSetOf<String>()
+        fun addHost(url: String?) {
+            if (url.isNullOrBlank()) return
+            runCatching { Uri.parse(url).host?.lowercase() }.getOrNull()?.let { hosts.add(it) }
+        }
+        addHost(activeTab()?.url)
         runCatching {
-            CookieManager.getInstance().removeAllCookies(null)
-            CookieManager.getInstance().flush()
-            WebStorage.getInstance().deleteAllData()
+            db.history()
+                .observeRecent(System.currentTimeMillis() - 90L * 24 * 60 * 60 * 1000, 500)
+                .first()
+                .forEach { addHost(it.url) }
+        }
+        runCatching {
+            db.bookmarks().observe(false).first().forEach { addHost(it.url) }
+        }
+        runCatching {
+            quickAccess.first().forEach { addHost(it.url) }
+        }
+
+        val backup = LinkedHashMap<String, String>()
+        for (host in hosts.take(300)) {
+            val pairs = LinkedHashMap<String, String>()
+            for (scheme in listOf("https", "http")) {
+                val raw = runCatching { cm.getCookie("$scheme://$host") }.getOrNull() ?: continue
+                raw.split(';').forEach { part ->
+                    val p = part.trim()
+                    val eq = p.indexOf('=')
+                    if (eq > 0) pairs[p.substring(0, eq)] = p.substring(eq + 1)
+                }
+            }
+            if (pairs.isNotEmpty()) {
+                backup["https://$host"] =
+                    pairs.entries.joinToString("; ") { "${it.key}=${it.value}" }
+            }
+        }
+        secretCookieBackup = backup
+        secretOrigins.clear()
+        wipeAllCookies()
+    }
+
+    private fun wipeAllCookies() {
+        val cm = CookieManager.getInstance()
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val started = runCatching { cm.removeAllCookies { latch.countDown() } }.isSuccess
+        if (started) runCatching { latch.await(2, java.util.concurrent.TimeUnit.SECONDS) }
+        runCatching { cm.flush() }
+    }
+
+    private fun restoreNormalCookies() {
+        val backup = secretCookieBackup
+        secretCookieBackup = emptyMap()
+        if (backup.isEmpty()) return
+        val cm = CookieManager.getInstance()
+        for ((url, header) in backup) {
+            header.split(';').forEach { part ->
+                val p = part.trim()
+                if (p.isNotEmpty()) runCatching { cm.setCookie(url, p) }
+            }
+        }
+        runCatching { cm.flush() }
+    }
+
+    /** O6: `deleteAllData()` normal sitelerin localStorage'unu da siliyordu. */
+    private fun clearSecretOriginStorage() {
+        val ws = WebStorage.getInstance()
+        val origins = secretOrigins.toList()
+        secretOrigins.clear()
+        origins.forEach { origin -> runCatching { ws.deleteOrigin(origin) } }
+    }
+
+    private fun trackSecretOrigin(url: String) {
+        if (!_ui.value.secretMode) return
+        runCatching {
+            val u = Uri.parse(url)
+            if (u.scheme == "http" || u.scheme == "https") {
+                val host = u.host ?: return@runCatching
+                secretOrigins.add("${u.scheme}://$host")
+            }
         }
     }
 
@@ -1321,7 +1605,19 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun clearHistory() {
         viewModelScope.launch(Dispatchers.IO) {
             db.history().clearNormal()
+            // O17: "Geri" hâlâ eski sayfalara gidiyordu — havuz da temizlensin
+            notifyWebHistoryCleared()
             snack("Geçmiş temizlendi")
+        }
+    }
+
+    /** O23: Yalnız görünen (filtreli/aramalı) kayıtları sil — tüm geçmiş değil. */
+    fun clearHistoryItems(items: List<HistoryEntity>) {
+        val ids = items.map { it.id }
+        if (ids.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            ids.chunked(400).forEach { db.history().deleteByIds(it) }
+            snack("${ids.size} kayıt silindi")
         }
     }
 
@@ -1401,11 +1697,24 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         val next = !prefs.desktopMode.value
         prefs.setDesktopMode(next)
         patchActive { it.copy(desktopMode = next) }
-        _ui.update { it.copy(webReloadToken = System.currentTimeMillis()) }
+        // O4: webReloadToken tek başına sayfayı yenilemiyordu (yalnız UA değişiyor,
+        // sayfa duruyordu) — mevcut adresi yeniden yükleyerek UA değişimi yansır.
+        val current = activeTab()?.url?.takeIf { UrlUtils.isHttp(it) }
+        _ui.update {
+            it.copy(
+                webReloadToken = System.currentTimeMillis(),
+                pendingLoadUrl = current ?: it.pendingLoadUrl
+            )
+        }
         snack(if (next) "Masaüstü site" else "Mobil site")
     }
 
     fun enableReaderMode() {
+        // O3: boş sekmede bekleyen script bir sonraki sayfaya sıçramasın
+        if (activeTab()?.url?.let { UrlUtils.isHttp(it) } != true) {
+            snack("Önce bir web sayfası açın")
+            return
+        }
         _ui.update { it.copy(pendingJs = ReaderModeScript.EXTRACT) }
     }
 
@@ -1438,12 +1747,21 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     fun closeFindBar() {
         _ui.update {
-            it.copy(findBarVisible = false, findQuery = "", pendingFindNav = "clear")
+            it.copy(
+                findBarVisible = false,
+                findQuery = "",
+                pendingFindNav = "clear",
+                pendingFindNavToken = pendingCmdSeq.incrementAndGet()
+            )
         }
     }
 
-    fun findNext() = _ui.update { it.copy(pendingFindNav = "next") }
-    fun findPrevious() = _ui.update { it.copy(pendingFindNav = "prev") }
+    fun findNext() = _ui.update {
+        it.copy(pendingFindNav = "next", pendingFindNavToken = pendingCmdSeq.incrementAndGet())
+    }
+    fun findPrevious() = _ui.update {
+        it.copy(pendingFindNav = "prev", pendingFindNavToken = pendingCmdSeq.incrementAndGet())
+    }
     fun consumePendingFindNav() = _ui.update { it.copy(pendingFindNav = null) }
 
     fun showLinkContext(url: String, isImage: Boolean = false) {
@@ -1600,7 +1918,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         if (awaitingSelectedText) {
             awaitingSelectedText = false
             val payload = runCatching {
-                org.json.JSONObject(org.json.JSONArray("[$raw]").optString(0))
+                org.json.JSONObject(org.json.JSONArray("[${raw ?: "null"}]").optString(0))
             }.getOrNull()
             val text = payload?.optString("text").orEmpty()
             val selected = payload?.optString("selected").orEmpty()
@@ -1611,7 +1929,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         if (awaitingAssistCapture) {
             awaitingAssistCapture = false
             val payload = runCatching {
-                org.json.JSONObject(org.json.JSONArray("[$raw]").optString(0))
+                org.json.JSONObject(org.json.JSONArray("[${raw ?: "null"}]").optString(0))
             }.getOrNull()
             val text = payload?.optString("text").orEmpty()
             val title = payload?.optString("title").orEmpty().ifBlank { activeTab()?.title.orEmpty() }
@@ -1621,21 +1939,18 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             _ui.update { it.copy(pageTextCache = text, assistAnswer = answer, sheet = BrowserSheet.Assist) }
             return
         }
-        val cleaned = raw?.trim()?.removeSurrounding("\"")
-            ?.replace("\\\"", "\"")
-            ?.replace("\\n", "\n")
-            ?.replace("\\/", "/")
-            ?: return
         if (awaitingHtmlSave) {
+            // Bayrağı ÖNCE temizle — null sonuçta takılı kalıp sonraki sonucu yutuyordu (O2)
             awaitingHtmlSave = false
+            val content = decodeJsString(raw)?.takeIf { it.isNotBlank() && it != "null" }
+                ?: return
             val tab = activeTab() ?: return
-            val content = cleaned.takeIf { it.isNotBlank() && it != "null" }
-                ?: _ui.value.pageTextCache
             viewModelScope.launch(Dispatchers.IO) {
                 persistSavedPage(tab.title, tab.url, content, _ui.value.secretMode)
             }
             return
         }
+        val cleaned = decodeJsString(raw) ?: return
         if (cleaned.isBlank() || cleaned == "null") return
         when {
             cleaned.startsWith("{") && cleaned.contains("\"src\"") && cleaned.contains("\"ok\"") ->
@@ -1644,6 +1959,21 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 applyReaderExtract(cleaned)
             cleaned.startsWith("{") -> applyReaderExtract(cleaned)
         }
+    }
+
+    /**
+     * `evaluateJavascript` sonucu JSON-escape edilmiş string'tir; elle replace
+     * `\u00e9`/`\t`/`\\` escape'lerini çözmediği için kaydedilen HTML'i bozuyordu (O7).
+     * JSONObject üzerinden çözülür; string olmayan sonuçlar olduğu gibi geçer.
+     */
+    private fun decodeJsString(raw: String?): String? {
+        if (raw == null) return null
+        val t = raw.trim()
+        if (t.isEmpty()) return null
+        if (!t.startsWith("\"")) return t
+        return runCatching {
+            org.json.JSONObject("{\"v\":$t}").optString("v")
+        }.getOrDefault(t.removeSurrounding("\""))
     }
 
     private suspend fun persistSavedPage(
@@ -1779,7 +2109,9 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         if (scripts.isNotBlank()) {
-            _ui.update { it.copy(pendingJs = scripts) }
+            // O2: Ayrı slot — kullanıcı isteği (okuyucu/video/asistan) pendingJs'te
+            // dururken helpers tarafından ezilmesin.
+            _ui.update { it.copy(pendingHelperJs = scripts) }
         }
     }
 

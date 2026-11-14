@@ -25,14 +25,39 @@ class PasswordVault private constructor(context: Context) {
     private val gson = Gson()
     private val prefs by lazy { SecurePrefsFactory.create(app, "makay_password_vault") }
 
-    fun listAll(): List<SavedCredential> {
-        return runCatching {
-            val raw = prefs.getString(KEY, "[]") ?: "[]"
+    fun listAll(): List<SavedCredential> = load().entries
+
+    /**
+     * O21: Bozuk JSON'da `listAll()` boş döndüğü için sonraki `upsert` yeni kaydı
+     * yazarken tüm kasayı sessizce siliyordu. Bozuk ham veri yedek anahtarına
+     * taşınır; anahtar böylece bilinçsizce boşaltılmaz.
+     */
+    private fun load(): LoadResult {
+        val raw = runCatching { prefs.getString(KEY, null) }.getOrNull()
+        if (raw.isNullOrBlank()) return LoadResult(emptyList(), corrupt = false)
+        return try {
             val type = object : TypeToken<List<SavedCredential>>() {}.type
-            gson.fromJson<List<SavedCredential>>(raw, type).orEmpty()
-                .sortedByDescending { it.updatedAt }
-        }.getOrDefault(emptyList())
+            val parsed = gson.fromJson<List<SavedCredential>>(raw, type)
+            if (parsed == null && raw.trim() != "null") throw IllegalStateException("bozuk liste")
+            LoadResult(parsed.orEmpty().sortedByDescending { it.updatedAt }, corrupt = false)
+        } catch (t: Throwable) {
+            quarantine(raw)
+            LoadResult(emptyList(), corrupt = true)
+        }
     }
+
+    /** Bozuk yükü yedek anahtarına kopyala (ilk yedek korunur). */
+    private fun quarantine(raw: String) {
+        runCatching {
+            if (prefs.getString(BACKUP_KEY, null).isNullOrBlank()) {
+                prefs.edit().putString(BACKUP_KEY, raw).apply()
+            }
+        }
+    }
+
+    /** Kullanıcı "yedekten geri yükle" diyebilsin diye karantina verisi okunur. */
+    fun quarantinedRaw(): String? =
+        runCatching { prefs.getString(BACKUP_KEY, null) }.getOrNull()?.takeIf { it.isNotBlank() }
 
     fun findForUrl(url: String): List<SavedCredential> {
         val host = runCatching { Uri.parse(url).host?.lowercase()?.removePrefix("www.") }
@@ -47,7 +72,7 @@ class PasswordVault private constructor(context: Context) {
         runCatching {
             val host = cred.host.lowercase().removePrefix("www.").trim()
             val cleaned = cred.copy(host = host, username = cred.username.trim())
-            val next = listAll()
+            val next = load().entries
                 .filterNot {
                     it.id == cleaned.id ||
                         (it.host == cleaned.host && it.username.equals(cleaned.username, true))
@@ -60,17 +85,20 @@ class PasswordVault private constructor(context: Context) {
 
     fun delete(id: String) {
         runCatching {
-            val next = listAll().filterNot { it.id == id }
+            val next = load().entries.filterNot { it.id == id }
             prefs.edit().putString(KEY, gson.toJson(next)).apply()
         }
     }
 
     fun clearAll() {
-        runCatching { prefs.edit().remove(KEY).apply() }
+        runCatching { prefs.edit().remove(KEY).remove(BACKUP_KEY).apply() }
     }
+
+    private data class LoadResult(val entries: List<SavedCredential>, val corrupt: Boolean)
 
     companion object {
         private const val KEY = "entries"
+        private const val BACKUP_KEY = "entries_quarantine"
 
         @Volatile private var instance: PasswordVault? = null
         fun get(context: Context): PasswordVault =

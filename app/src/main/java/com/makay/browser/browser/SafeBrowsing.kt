@@ -45,8 +45,23 @@ object SafeBrowsing {
         if (url.isBlank() || url.startsWith("about:", true) || url.startsWith("data:", true)) {
             return false
         }
-        val host = runCatching { URI(url).host?.lowercase() }.getOrNull() ?: return false
-        if (host in blocked || blocked.any { host == it || host.endsWith(".$it") }) return true
+        // D22: URI() bozuk/standart dışı URL'de host null dönüp FONTSUZ
+        // (fail-open) kalıyordu — host çözümlenemese bile desenler çalışır.
+        val host = runCatching { URI(url).host?.lowercase() }.getOrNull()
+            ?: lenientHost(url)
+        if (host != null && (host in blocked || blocked.any { host == it || host.endsWith(".$it") })) {
+            return true
+        }
         return suspiciousPatterns.any { it.containsMatchIn(url) }
     }
+
+    /** URI.parse'ın reddettiği URL'ler için kaba host çıkarımı (D22). */
+    private fun lenientHost(url: String): String? =
+        LENIENT_HOST.find(url)?.groupValues?.get(1)
+            ?.substringAfterLast('@')
+            ?.substringBefore(':')
+            ?.lowercase()
+            ?.takeIf { it.isNotBlank() }
+
+    private val LENIENT_HOST = Regex("""(?i)^[a-z][a-z0-9+.-]*://([^/?#]+)""")
 }

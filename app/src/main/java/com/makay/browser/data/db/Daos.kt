@@ -13,7 +13,7 @@ interface BookmarkDao {
     @Query("SELECT * FROM bookmarks WHERE secretOnly = :secret ORDER BY position ASC, createdAt DESC")
     fun observe(secret: Boolean): Flow<List<BookmarkEntity>>
 
-    @Query("SELECT * FROM bookmarks WHERE (title LIKE '%' || :q || '%' OR url LIKE '%' || :q || '%') AND secretOnly = :secret ORDER BY position ASC, createdAt DESC")
+    @Query("SELECT * FROM bookmarks WHERE (title LIKE '%' || :q || '%' ESCAPE '\\' OR url LIKE '%' || :q || '%' ESCAPE '\\') AND secretOnly = :secret ORDER BY position ASC, createdAt DESC")
     fun search(q: String, secret: Boolean): Flow<List<BookmarkEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -58,7 +58,7 @@ interface HistoryDao {
     @Query("SELECT * FROM history WHERE secret = 0 AND visitedAt >= :since ORDER BY visitedAt DESC LIMIT :limit")
     fun observeRecent(since: Long, limit: Int = 500): Flow<List<HistoryEntity>>
 
-    @Query("SELECT * FROM history WHERE secret = 0 AND (title LIKE '%' || :q || '%' OR url LIKE '%' || :q || '%') ORDER BY visitedAt DESC LIMIT 200")
+    @Query("SELECT * FROM history WHERE secret = 0 AND (title LIKE '%' || :q || '%' ESCAPE '\\' OR url LIKE '%' || :q || '%' ESCAPE '\\') ORDER BY visitedAt DESC LIMIT 200")
     fun search(q: String): Flow<List<HistoryEntity>>
 
     @Insert
@@ -75,6 +75,10 @@ interface HistoryDao {
 
     @Query("DELETE FROM history WHERE visitedAt BETWEEN :from AND :to AND secret = 0")
     suspend fun deleteRange(from: Long, to: Long)
+
+    /** O23: Filtreli/aramalı temizleme — yalnız görünen kayıtlar silinir. */
+    @Query("DELETE FROM history WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<Long>)
 }
 
 @Dao

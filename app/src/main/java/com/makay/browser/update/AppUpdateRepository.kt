@@ -235,6 +235,9 @@ class AppUpdateRepository(context: Context) {
             putExtra(EXTRA_SHOW_UPDATE, true)
             putExtra(EXTRA_AUTO_DOWNLOAD, true)
             putExtra(EXTRA_UPDATE_TAG, update.tag)
+            // D26: Üçüncü taraf sahte extra ile güncelleme akışını
+            // tetikleyemesin — yalnız bizim bildirimimizin jetonu geçerli.
+            putExtra(EXTRA_UPDATE_TOKEN, trustedToken(appContext))
         }
         val pending = PendingIntent.getActivity(
             appContext,
@@ -305,8 +308,22 @@ class AppUpdateRepository(context: Context) {
         const val EXTRA_SHOW_UPDATE = "show_app_update"
         const val EXTRA_AUTO_DOWNLOAD = "auto_download_update"
         const val EXTRA_UPDATE_TAG = "app_update_tag"
+        const val EXTRA_UPDATE_TOKEN = "app_update_token"
         private const val PREFS = "app_update"
         private const val KEY_LAST_CHECK_MS = "last_check_ms"
+        private const val KEY_INTENT_TOKEN = "intent_token"
+
+        /**
+         * D26: Bildirim niyeti için uygulama-özel jeton (yalnız bizim
+         * sürecimiz üretir/okur). Üçüncü taraf bunu bilemez.
+         */
+        fun trustedToken(context: Context): String {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            return prefs.getString(KEY_INTENT_TOKEN, null)
+                ?: java.util.UUID.randomUUID().toString().also {
+                    prefs.edit().putString(KEY_INTENT_TOKEN, it).apply()
+                }
+        }
 
         fun normalizeVersion(raw: String): String =
             raw.trim().removePrefix("v").removePrefix("V").trim()

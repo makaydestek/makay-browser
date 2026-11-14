@@ -8,6 +8,11 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
+// D16: Room şemasını schemas/ altına yaz — migration doğrulaması için
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 val appVersionName: String = rootProject.file("VERSION.txt").readText().trim().ifEmpty { "1.0.0" }
 val appVersionCode: Int = run {
     val parts = appVersionName.split('.').map { it.toLongOrNull() }

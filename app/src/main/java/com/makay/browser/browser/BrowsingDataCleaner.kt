@@ -17,6 +17,7 @@ object BrowsingDataCleaner {
         includeDownloadsMeta: Boolean,
         includeCache: Boolean = false
     ) {
+        val app = context.applicationContext
         withContext(Dispatchers.Main) {
             if (includeCookies) {
                 CookieManager.getInstance().apply {
@@ -24,20 +25,20 @@ object BrowsingDataCleaner {
                     flush()
                 }
                 WebStorage.getInstance().deleteAllData()
-            }
-            if (includeCache || includeCookies) {
+                // O17: Havuz dışı boş bir WebView'daki clearHistory() hiçbir şeyi
+                // temizlemiyordu — canlı WebView'ler ayrıca havuz üzerinden temizlenir.
                 runCatching {
-                    WebView(context.applicationContext).apply {
-                        if (includeCache) clearCache(true)
+                    WebView(app).apply {
                         clearFormData()
-                        if (includeHistory) clearHistory()
                         destroy()
                     }
                 }
             }
         }
+        // O8: disk I/O ana thread'de ANR üretiyordu
+        if (includeCache) clearCache(app)
         withContext(Dispatchers.IO) {
-            val db = BrowserDatabase.get(context)
+            val db = BrowserDatabase.get(app)
             if (includeHistory) {
                 db.history().clearNormal()
                 db.history().clearSecret()
@@ -55,14 +56,22 @@ object BrowsingDataCleaner {
         }
     }
 
-    fun clearCache(context: Context) {
-        runCatching {
-            WebView(context.applicationContext).apply {
-                clearCache(true)
-                destroy()
+    /** O8: WebView işlemleri ana thread'de, disk silimi arka thread'de. */
+    suspend fun clearCache(context: Context) {
+        val app = context.applicationContext
+        withContext(Dispatchers.Main) {
+            runCatching {
+                WebView(app).apply {
+                    clearCache(true)
+                    destroy()
+                }
             }
         }
-        context.cacheDir.deleteRecursively()
-        context.cacheDir.mkdirs()
+        withContext(Dispatchers.IO) {
+            runCatching {
+                app.cacheDir.deleteRecursively()
+                app.cacheDir.mkdirs()
+            }
+        }
     }
 }

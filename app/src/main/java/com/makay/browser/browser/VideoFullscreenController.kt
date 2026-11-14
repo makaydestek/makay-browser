@@ -26,14 +26,15 @@ class VideoFullscreenController(
     private var callback: WebChromeClient.CustomViewCallback? = null
     private var container: FrameLayout? = null
     private var originalOrientation: Int = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    private var hiddenWebView: WebView? = null
 
     val isActive: Boolean get() = customView != null
 
-    @Suppress("UNUSED_PARAMETER")
     fun show(view: View, cb: WebChromeClient.CustomViewCallback?, webView: WebView? = null) {
         if (customView != null) {
-            // Ardışık çağrı — eskisini kapat
-            hideInternal(notifyWeb = false)
+            // Ardışık çağrı — eskisini kapat. D9: ilk callback'e bildirilmezse
+            // Chromium tarafı "açık" takılı kalır (kapatma haberi düşer).
+            hideInternal(notifyWeb = true)
         }
         customView = view
         callback = cb
@@ -61,6 +62,11 @@ class VideoFullscreenController(
         // siyah katmanın arkasına düşürüp "siyah ekran + çalışmayan kontroller"
         // üretiyor. bringToFront() z-sırası için yeterli.
         host.bringToFront()
+        // Altındaki WebView (özellikle kendi video yüzeyi) tam ekran yüzeyiyle
+        // çakışmasın: gizle, çıkarken geri aç (v1.0.33 davranışı).
+        hiddenWebView = webView?.also {
+            runCatching { it.visibility = View.INVISIBLE }
+        }
         view.isFocusable = true
         view.isFocusableInTouchMode = true
         view.requestFocus()
@@ -90,6 +96,8 @@ class VideoFullscreenController(
             (view?.parent as? ViewGroup)?.removeView(view)
             (host?.parent as? ViewGroup)?.removeView(host)
         }
+        runCatching { hiddenWebView?.visibility = View.VISIBLE }
+        hiddenWebView = null
         // exitImmersive burada YOK — yatay video devam ederken status bar
         // kısa süre açılıp kapanıyordu (Samsung’da bu flicker yok).
         // Çubukları BrowserApp hideBrowserChrome state’i yönetir.
@@ -116,36 +124,100 @@ class VideoFullscreenController(
     }
 
     companion object {
+        /** Snapshot/restore edilen inline CSS alanları (tek liste — iki script de aynı). */
+        private val FS_KEYS = listOf(
+            "position", "left", "top", "right", "bottom",
+            "width", "height", "maxWidth", "maxHeight", "minWidth", "minHeight",
+            "zIndex", "objectFit", "background", "margin", "transform",
+            "boxSizing", "overflowX", "overflowY"
+        )
+
         /**
          * Yatay çevirince oynayan videoyu tam ekran boyutuna getir.
          *
          * ÖNEMLİ: `video.requestFullscreen()` / site tam ekran düğmesi ÇAĞRILMAZ.
          * O yol WebChromeClient.onShowCustomView üzerinden native yüzey katmanı
-         * açıyor; bu katman siyah kalıp oynatıcı kontrolleri (durdur/başlat/ileri/
-         * geri) erişilemez oluyordu. Bunun yerine oynatıcı kapsayıcısı CSS ile
-         * viewport'a yayılır: kontroller DOM içinde, WebView içinde kalır ve
-         * dokunmaya cevap verir.
+         * açıyor; bu katman siyah kalıp oynatıcı kontrolleri erişilemez oluyordu.
+         *
+         * ÖNEMLİ 2: `position: fixed` KULLANILMAZ — Android WebView'de fixed
+         * konumlu video katmanı siyah boyanıyor (videojs #2031). Bunun yerine
+         * `position: absolute` + offsetParent tabanlı konum + kaydırma kilidi
+         * kullanılıyor; kontroller DOM içinde kaldığı için dokunmaya cevap verir.
          */
-        const val REQUEST_FULLSCREEN_JS = """
+        val REQUEST_FULLSCREEN_JS = buildFsJs(enter = true)
+
+        /** Dikey dönüşte / video durunca CSS tam ekran yedeğini geri al. */
+        val EXIT_FULLSCREEN_JS = buildFsJs(enter = false)
+
+        private fun buildFsJs(enter: Boolean): String {
+            val keysJs = FS_KEYS.joinToString(", ") { "'$it'" }
+            return if (enter) """
 (function(){
+  var KEYS = [$keysJs];
+  function restoreAll(root){
+    var all = root.querySelectorAll('*');
+    for (var i = 0; i < all.length; i++) {
+      var el = all[i];
+      if (!el) continue;
+      if (el.__makayFsStyle) {
+        var o = el.__makayFsStyle;
+        for (var j = 0; j < KEYS.length; j++) {
+          var key = KEYS[j];
+          try { el.style[key] = o[key]; } catch (eK) {}
+        }
+        el.__makayFsStyle = null;
+      }
+      // D7: Zorla açılan tarayıcı controls çubuğu çıkışta geri alınsın
+      var ctl = el.__makayFsCtl;
+      if (ctl) {
+        try {
+          el.controls = ctl.c;
+          if (ctl.a) el.setAttribute('controls', 'controls');
+          else el.removeAttribute('controls');
+        } catch (eC2) {}
+        el.__makayFsCtl = null;
+      }
+      if (el.shadowRoot) { try { restoreAll(el.shadowRoot); } catch (eSR) {} }
+    }
+  }
+  function snapshot(el){
+    if (!el || el.__makayFsStyle) return;
+    var s = el.style, o = {};
+    for (var j = 0; j < KEYS.length; j++) {
+      var key = KEYS[j];
+      try { o[key] = s[key] || ''; } catch (eS2) { o[key] = ''; }
+    }
+    el.__makayFsStyle = o;
+  }
+  function failRestore(){
+    try {
+      restoreAll(document);
+      document.documentElement.removeAttribute('data-makay-video-fs');
+      try { window.dispatchEvent(new Event('resize')); } catch (eD) {}
+    } catch (eR) {}
+    // O11: Kotlin bayrağını güncelle — aksi halde cssVideoFullscreen true kalıp
+    // "video durdu / sekme değişti" efektleri yanlış HTTP durumuna göre çalışıyordu.
+    try {
+      if (window.MakayBridge && MakayBridge.onVideoFsRestored) MakayBridge.onVideoFsRestored();
+    } catch (eN) {}
+  }
   try {
     if (document.documentElement.getAttribute('data-makay-video-fs') === '1') return 'already';
     var list = document.querySelectorAll('video');
     var arr = [];
     var i;
     for (i = 0; i < list.length; i++) arr.push(list[i]);
-    if (!arr.length) {
-      // Shadow DOM içindeki oynatıcılar (bazı siteler)
-      try {
-        var allEls = document.querySelectorAll('*');
-        for (i = 0; i < allEls.length; i++) {
-          var sr = allEls[i] && allEls[i].shadowRoot;
-          if (!sr) continue;
-          var inner = sr.querySelectorAll('video');
-          for (var k = 0; k < inner.length; k++) arr.push(inner[k]);
-        }
-      } catch (eS) {}
-    }
+    // D8: Shadow-DOM araması yalnız light-DOM BOŞKEN yapılmıyordu —
+    // light DOM'da ufak/başka video varsa shadow oynatıcı hiç bulunamıyordu.
+    try {
+      var allEls = document.querySelectorAll('*');
+      for (i = 0; i < allEls.length; i++) {
+        var sr = allEls[i] && allEls[i].shadowRoot;
+        if (!sr) continue;
+        var inner = sr.querySelectorAll('video');
+        for (var k = 0; k < inner.length; k++) arr.push(inner[k]);
+      }
+    } catch (eS) {}
     var v = null;
     for (i = 0; i < arr.length; i++) {
       var cand = arr[i];
@@ -160,18 +232,13 @@ class VideoFullscreenController(
       }
     }
     if (!v) return 'none';
-    try { v.controls = true; v.setAttribute('controls', 'controls'); } catch (e1) {}
-    function snapshot(el){
-      if (!el || el.__makayFsStyle) return;
-      var s = el.style;
-      el.__makayFsStyle = {
-        position: s.position, left: s.left, top: s.top,
-        width: s.width, height: s.height,
-        maxWidth: s.maxWidth, maxHeight: s.maxHeight,
-        zIndex: s.zIndex, objectFit: s.objectFit,
-        background: s.background, margin: s.margin, transform: s.transform
-      };
-    }
+    try {
+      // D7: Orijinal controls durumunu sakla — tam ekran çıkışında geri alınır
+      if (v.__makayFsCtl === undefined) {
+        v.__makayFsCtl = { c: !!v.controls, a: v.hasAttribute('controls') };
+      }
+      v.controls = true; v.setAttribute('controls', 'controls');
+    } catch (e1) {}
     // Video + oynatıcı kontrollerini kapsayan en küçük kapsayıcıyı seç
     var node = v, target = v;
     for (i = 0; i < 6; i++) {
@@ -199,36 +266,94 @@ class VideoFullscreenController(
     }
     snapshot(target);
     if (target !== v) snapshot(v);
+    var W = window.innerWidth;
+    var H = window.innerHeight;
+    // Kaydırma kilidi: html/body + kaydırılabilir atalar
+    var scrollEls = [document.documentElement, document.body];
+    var anc = target.parentElement;
+    while (anc && anc !== document.body && anc !== document.documentElement) {
+      var st = null;
+      try { st = window.getComputedStyle(anc); } catch (eG) {}
+      if (st && (st.overflowY === 'auto' || st.overflowY === 'scroll' ||
+                 st.overflowX === 'auto' || st.overflowX === 'scroll')) {
+        scrollEls.push(anc);
+      }
+      anc = anc.parentElement;
+    }
+    for (var si = 0; si < scrollEls.length; si++) {
+      var se = scrollEls[si];
+      if (!se) continue;
+      snapshot(se);
+      try { se.style.overflowX = 'hidden'; se.style.overflowY = 'hidden'; } catch (eL) {}
+    }
     try {
-      target.style.position = 'fixed';
-      target.style.left = '0';
-      target.style.top = '0';
-      target.style.width = '100vw';
-      target.style.height = '100vh';
-      target.style.maxWidth = '100vw';
-      target.style.maxHeight = '100vh';
+      // absolute + offsetParent tabanlı konum: viewport (0,0) noktasına oturt.
+      // fixed YOK — Android WebView'de fixed video katmanını siyah bırakıyor.
+      var left = 0, top = 0;
+      var op = target.offsetParent;
+      if (op) {
+        var orct = op.getBoundingClientRect();
+        var opst = window.getComputedStyle(op);
+        var bl = parseFloat(opst.borderLeftWidth) || 0;
+        var bt = parseFloat(opst.borderTopWidth) || 0;
+        left = -(orct.left + bl);
+        top = -(orct.top + bt);
+      } else {
+        left = window.scrollX || window.pageXOffset || 0;
+        top = window.scrollY || window.pageYOffset || 0;
+      }
+      target.style.position = 'absolute';
+      target.style.left = Math.round(left) + 'px';
+      target.style.top = Math.round(top) + 'px';
+      target.style.right = 'auto';
+      target.style.bottom = 'auto';
+      target.style.width = W + 'px';
+      target.style.height = H + 'px';
+      target.style.maxWidth = W + 'px';
+      target.style.maxHeight = H + 'px';
+      target.style.minWidth = '0';
+      target.style.minHeight = '0';
+      target.style.boxSizing = 'border-box';
       target.style.zIndex = '2147483646';
       target.style.background = '#000';
       target.style.margin = '0';
       target.style.transform = 'none';
+      var vpos = 'static';
+      try { vpos = window.getComputedStyle(v).position; } catch (eVC) {}
+      if (vpos !== 'static') {
+        v.style.left = '0';
+        v.style.top = '0';
+        v.style.right = 'auto';
+        v.style.bottom = 'auto';
+      }
       v.style.width = '100%';
       v.style.height = '100%';
       v.style.maxWidth = '100%';
       v.style.maxHeight = '100%';
       v.style.objectFit = 'contain';
       v.style.background = '#000';
+      v.style.boxSizing = 'border-box';
       document.documentElement.setAttribute('data-makay-video-fs', '1');
       // Oynatıcı yerleşimini yeniden hesaplasın (kontroller doğru konumlansın)
       try { window.dispatchEvent(new Event('resize')); } catch (e4) {}
+      // Güvenlik ağı: konumlama bozuksa (video ekranda değilse) 400ms içinde
+      // geri al — siyah ekran bırakma.
+      setTimeout(function(){
+        try {
+          if (document.documentElement.getAttribute('data-makay-video-fs') !== '1') return;
+          var vr = target.getBoundingClientRect();
+          var visW = Math.min(vr.right, window.innerWidth) - Math.max(vr.left, 0);
+          var visH = Math.min(vr.bottom, window.innerHeight) - Math.max(vr.top, 0);
+          if (vr.width < 24 || vr.height < 24 || visW < 24 || visH < 24) failRestore();
+        } catch (eT) {}
+      }, 400);
       return 'css';
-    } catch (e3) { return 'unsupported'; }
+    } catch (e3) { failRestore(); return 'unsupported'; }
   } catch (e) { return 'err'; }
 })();
-"""
-
-        /** Dikey dönüşte / video durunca CSS tam ekran yedeğini geri al. */
-        const val EXIT_FULLSCREEN_JS = """
+""" else """
 (function(){
+  var KEYS = [$keysJs];
   try {
     if (document.fullscreenElement || document.webkitFullscreenElement) {
       try {
@@ -238,31 +363,60 @@ class VideoFullscreenController(
     }
   } catch (e) {}
   try {
-    function restoreAll(root){
-      var all = root.querySelectorAll('*');
-      for (var i = 0; i < all.length; i++) {
-        var el = all[i];
-        if (!el) continue;
-        if (el.__makayFsStyle) {
-          var o = el.__makayFsStyle;
-          el.style.position = o.position; el.style.left = o.left; el.style.top = o.top;
-          el.style.width = o.width; el.style.height = o.height;
-          el.style.maxWidth = o.maxWidth; el.style.maxHeight = o.maxHeight;
-          el.style.zIndex = o.zIndex; el.style.objectFit = o.objectFit;
-          el.style.background = o.background; el.style.margin = o.margin;
-          el.style.transform = o.transform;
-          el.__makayFsStyle = null;
+    var all = document.querySelectorAll('*');
+    for (var i = 0; i < all.length; i++) {
+      var el = all[i];
+      if (!el) continue;
+      if (el.__makayFsStyle) {
+        var o = el.__makayFsStyle;
+        for (var j = 0; j < KEYS.length; j++) {
+          var key = KEYS[j];
+          try { el.style[key] = o[key]; } catch (eK) {}
         }
-        if (el.shadowRoot) { try { restoreAll(el.shadowRoot); } catch (e5) {} }
+        el.__makayFsStyle = null;
       }
+      // D7: Zorla açılan controls çubuğu orijinal durumuna dönsün
+      var ctl = el.__makayFsCtl;
+      if (ctl) {
+        try {
+          el.controls = ctl.c;
+          if (ctl.a) el.setAttribute('controls', 'controls');
+          else el.removeAttribute('controls');
+        } catch (eC2) {}
+        el.__makayFsCtl = null;
+      }
+      if (el.shadowRoot) { try {
+        var inner = el.shadowRoot.querySelectorAll('*');
+        for (var m = 0; m < inner.length; m++) {
+          var ie = inner[m];
+          if (!ie) continue;
+          if (ie.__makayFsStyle) {
+            var io = ie.__makayFsStyle;
+            for (var n = 0; n < KEYS.length; n++) {
+              var ikey = KEYS[n];
+              try { ie.style[ikey] = io[ikey]; } catch (eIK) {}
+            }
+            ie.__makayFsStyle = null;
+          }
+          var ictl = ie.__makayFsCtl;
+          if (ictl) {
+            try {
+              ie.controls = ictl.c;
+              if (ictl.a) ie.setAttribute('controls', 'controls');
+              else ie.removeAttribute('controls');
+            } catch (eIC) {}
+            ie.__makayFsCtl = null;
+          }
+        }
+      } catch (eSR) {} }
     }
-    restoreAll(document);
     document.documentElement.removeAttribute('data-makay-video-fs');
     try { window.dispatchEvent(new Event('resize')); } catch (e4) {}
   } catch (e3) {}
   return 'ok';
 })();
 """
+        }
 
         fun enterImmersive(activity: Activity) {
             val window = activity.window

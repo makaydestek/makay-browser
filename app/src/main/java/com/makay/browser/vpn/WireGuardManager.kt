@@ -38,6 +38,8 @@ class WireGuardManager(context: Context) {
     }
 
     fun clearConfig() {
+        // D20: Paylaşım öncesi yazılan düz metin yapılandırma silinmiyordu
+        deleteConfFile()
         prefs.edit().remove(KEY_CONF).apply()
     }
 
@@ -67,10 +69,35 @@ class WireGuardManager(context: Context) {
         }
     }
 
+    private val confFile = File(app.cacheDir, "wg/makay.conf")
+
+    init {
+        // D20: Önceki oturumdan kalan düz metin yapılandırma (PrivateKey
+        // içerir) hemen silinsin — dosya bir daha kalıcı durmamalı.
+        deleteConfFile()
+    }
+
+    /** D20: makay.conf (+varsa kardeş dosyalar) sil. */
+    private fun deleteConfFile() {
+        runCatching {
+            val dir = File(app.cacheDir, "wg")
+            dir.listFiles()?.forEach { f ->
+                if (f.name.endsWith(".conf")) f.delete()
+            }
+            if (confFile.exists()) confFile.delete()
+        }
+    }
+
     private fun confFileUri(cfg: WireGuardConfig): Uri {
         val dir = File(app.cacheDir, "wg").also { it.mkdirs() }
         val file = File(dir, "makay.conf")
         file.writeText(cfg.toConf())
+        // Paylaşımdan sonra dosya diskte kalmasın — WireGuard okumasını
+        // bitirdikten sonra (60 sn) ve her durumda bir sonraki açılışta silinir.
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
+            { runCatching { if (file.exists()) file.delete() } },
+            60_000L
+        )
         return FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)
     }
 

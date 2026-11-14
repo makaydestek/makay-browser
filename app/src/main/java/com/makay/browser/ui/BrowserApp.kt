@@ -172,6 +172,8 @@ fun BrowserApp(viewModel: BrowserViewModel) {
     val secretBookmarks by viewModel.secretBookmarks.collectAsState()
     val bookmarks = if (ui.secretMode) secretBookmarks else normalBookmarks
     val history by viewModel.history.collectAsState()
+    // O22: Adres çubuğu önerileri — geçmiş arama sorgusundan bağımsız akış
+    val omniboxHistory by viewModel.omniboxHistory.collectAsState()
     val menuOrder by viewModel.prefs.menuOrder.collectAsState()
     val quickAccessHome by viewModel.prefs.quickAccessHome.collectAsState()
     val showBookmarkBar by viewModel.prefs.bookmarkBar.collectAsState()
@@ -198,12 +200,27 @@ fun BrowserApp(viewModel: BrowserViewModel) {
     var historyQuery by remember { mutableStateOf("") }
     var omniboxEditing by remember { mutableStateOf(false) }
 
+    // O22: Geçmiş araması kapatınca temizlensin — bir sonraki açılışta
+    // ve (eski akış kullanılsa bile) önerilerde filtre kalmasın.
+    LaunchedEffect(ui.sheet) {
+        if (ui.sheet != BrowserSheet.History && historyQuery.isNotEmpty()) {
+            historyQuery = ""
+            viewModel.setHistoryQuery("")
+        }
+    }
+
     val snackbar = remember { SnackbarHostState() }
     val context = LocalContext.current
     val isTv = remember(context) { context.isLeanbackTv() }
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val imeVisible = WindowInsets.isImeVisible
+    // D30: Kenar geri jesti bayat `imeVisible`/`omniboxEditing` yakalıyordu —
+    // jest ve BackHandler lambda'ları eski composition'un değerini seesin diye
+    // her zaman güncel State'ten okunur (klavye açıkken doğrudan sayfa geri
+    // gitmiyor).
+    val imeVisibleNow by rememberUpdatedState(imeVisible)
+    val omniboxEditingNow by rememberUpdatedState(omniboxEditing)
     val app = context.applicationContext as Application
     val activity = context.findActivity() as? FragmentActivity
     val updateVm: AppUpdateViewModel? = if (activity != null) {
@@ -214,6 +231,10 @@ fun BrowserApp(viewModel: BrowserViewModel) {
     val sslUrl by viewModel.sslPrompt.collectAsState()
     val isDefault by viewModel.isDefaultBrowser.collectAsState()
     var webRef by remember { mutableStateOf<WebView?>(null) }
+    // O14: webRef'in hangi sekmeye ait olduğu — yanlış WebView'e JS/geri tuşu gitmesin
+    var webRefTabId by remember { mutableStateOf("") }
+    /** Yalnız aktif sekmeye ait WebView (sekme değişiminde bayat referans kullanılmasın). */
+    fun activeWebRef(): WebView? = webRef?.takeIf { webRefTabId == ui.activeTabId }
     val showScrollFabs by viewModel.showScrollFabs.collectAsState()
     val scrollButtonsEnabled by viewModel.prefs.scrollButtons.collectAsState()
     val videoPlaying by viewModel.videoPlaying.collectAsState()
@@ -231,6 +252,7 @@ fun BrowserApp(viewModel: BrowserViewModel) {
         if (!scrollButtonsEnabled) viewModel.onScrollY(0)
     }
     var secretPin by remember { mutableStateOf("") }
+    var secretPinError by remember { mutableStateOf<String?>(null) }
     var showSecretPin by remember { mutableStateOf(false) }
     var setSecretPinMode by remember { mutableStateOf(false) }
     var findText by remember { mutableStateOf("") }
@@ -341,39 +363,81 @@ fun BrowserApp(viewModel: BrowserViewModel) {
     // Samsung: yatay → oynayan video tam ekran; dikey → tam ekrandan çık
     var cssVideoFullscreen by remember { mutableStateOf(false) }
     var landscapeFsHandled by remember { mutableStateOf(false) }
-    LaunchedEffect(configuration.orientation, videoPlaying, videoFullscreen, isTv) {
+    var prevVideoFullscreen by remember { mutableStateOf(videoFullscreen) }
+
+    // O14: Sekme değişiminde tam ekran bayrakları sıfırlansın — yeni sekme kendi
+    // durumunu baştan değerlendirsin (çıkan sekmenin CSS kilidi BrowserWebView bırakır).
+    // Bu efekt ana efektten ÖNCE tanımlanmalı ki bayraklar sıfırlanmış olsun.
+    LaunchedEffect(ui.activeTabId) {
+        cssVideoFullscreen = false
+        landscapeFsHandled = false
+        lastLandscapeFsAt = 0L
+    }
+
+    LaunchedEffect(configuration.orientation, videoPlaying, videoFullscreen, isTv, ui.activeTabId, webRef) {
         if (isTv) return@LaunchedEffect
+        // O10: Native tam ekran çıkışında CSS tam ekran yeniden uygulanabilsin —
+        // aksi halde landscapeFsHandled takılı kalıp video ekrana yayılmıyordu.
+        if (prevVideoFullscreen && !videoFullscreen) landscapeFsHandled = false
+        prevVideoFullscreen = videoFullscreen
         when (configuration.orientation) {
             Configuration.ORIENTATION_PORTRAIT -> {
                 delay(120)
                 landscapeFsHandled = false
+                // O12: throttle portrede sıfırlanmıyordu — bir sonraki yatay geçişte
+                // 1600ms penceresi dolmadığı için video hiç tam ekran olmuyordu.
+                lastLandscapeFsAt = 0L
                 if (videoFullscreen) viewModel.exitVideoFullscreen()
-                webRef?.evaluateJavascript(VideoFullscreenController.EXIT_FULLSCREEN_JS, null)
+                activeWebRef()?.let { el ->
+                    el.evaluateJavascript(VideoFullscreenController.EXIT_FULLSCREEN_JS, null)
+                    runCatching { el.invalidate(); el.requestLayout() }
+                }
                 cssVideoFullscreen = false
             }
             Configuration.ORIENTATION_LANDSCAPE -> {
                 if (!videoPlaying || videoFullscreen) return@LaunchedEffect
                 if (landscapeFsHandled) return@LaunchedEffect
-                val now = System.currentTimeMillis()
-                if (now - lastLandscapeFsAt < 1600L) return@LaunchedEffect
-                lastLandscapeFsAt = now
+                // O12: Erken çıkmak yerine throttle dolana kadar bekle —
+                // dönüş efekti bir daha tetiklenmediği için video takılı kalıyordu.
+                val wait = 1600L - (System.currentTimeMillis() - lastLandscapeFsAt)
+                if (wait > 0) delay(wait)
+                if (!videoPlaying || videoFullscreen || landscapeFsHandled) return@LaunchedEffect
+                lastLandscapeFsAt = System.currentTimeMillis()
                 landscapeFsHandled = true
                 delay(180)
                 // CSS ile viewport'a yay: oynatıcı kontrolleri WebView içinde
                 // kaldığı için dokunmaya cevap verir (native yüzey siyah kalıyordu).
-                val el = webRef ?: return@LaunchedEffect
+                // O14: Yalnız aktif sekmeye ait WebView'e gönder.
+                val el = activeWebRef() ?: return@LaunchedEffect
                 el.evaluateJavascript(VideoFullscreenController.REQUEST_FULLSCREEN_JS) { res ->
                     val r = res.orEmpty()
                     cssVideoFullscreen = r.contains("css") || r.contains("already")
+                    // Video katmanını tazele: dönüş sonrası yüzey yeniden çizilsin
+                    runCatching { el.invalidate(); el.requestLayout() }
                 }
             }
         }
     }
 
+    // O11: JS failRestore (güvenlik ağı) bildirdiğinde bayrak gerçeğe uysun
+    val fsRestoreToken by viewModel.videoFsRestoreToken.collectAsState()
+    LaunchedEffect(fsRestoreToken) {
+        if (fsRestoreToken == 0L) return@LaunchedEffect
+        cssVideoFullscreen = false
+        landscapeFsHandled = true
+        activeWebRef()?.let { el -> runCatching { el.invalidate(); el.requestLayout() } }
+    }
+
     // Video durunca veya immersif moddan çıkınca CSS tam ekranı geri al
-    LaunchedEffect(landscapeVideoImmersive, videoPlaying) {
-        if (cssVideoFullscreen && !landscapeVideoImmersive) {
-            webRef?.evaluateJavascript(VideoFullscreenController.EXIT_FULLSCREEN_JS, null)
+    LaunchedEffect(landscapeVideoImmersive, videoPlaying, videoFullscreen, ui.activeTabId) {
+        // O18: Native tam ekran açılınca `landscapeVideoImmersive` false oluyor ve
+        // bu efekt `document.exitFullscreen()` göndererek sitenin tam ekranını
+        // açılışta anında kapatıyordu — native FS süresince çıkış JS'i gönderilmez.
+        if (cssVideoFullscreen && !landscapeVideoImmersive && !videoFullscreen) {
+            activeWebRef()?.let { el ->
+                el.evaluateJavascript(VideoFullscreenController.EXIT_FULLSCREEN_JS, null)
+                runCatching { el.invalidate(); el.requestLayout() }
+            }
             cssVideoFullscreen = false
         }
         // Duraklatınca bir sonraki oynatmada yeniden tam ekran uygulanabilsin
@@ -394,19 +458,27 @@ fun BrowserApp(viewModel: BrowserViewModel) {
     fun handleBackLikeSamsung() {
         when {
             videoFullscreen -> viewModel.exitVideoFullscreen()
-            imeVisible || omniboxEditing -> {
+            // D30: Güncel değerler (bayat yakalama klavye açıkken sayfayı geri götürüyordu)
+            imeVisibleNow || omniboxEditingNow -> {
                 keyboardController?.hide()
                 focusManager.clearFocus(force = true)
                 omniboxEditing = false
             }
             ui.sheet != BrowserSheet.None -> viewModel.closeSheet()
             ui.findBarVisible -> viewModel.closeFindBar()
-            webRef?.canGoBack() == true || tab.canGoBack -> viewModel.navBack()
+            // O14: Yalnız aktif sekmeye ait WebView'e geri gönderilir
+            activeWebRef()?.canGoBack() == true || tab.canGoBack -> viewModel.navBack()
             else -> (context as? android.app.Activity)?.moveTaskToBack(true)
         }
     }
 
     BackHandler { handleBackLikeSamsung() }
+
+    // K2: WebView mount değilken (hızlı erişim ana sayfası) yazılan geri/ileri talebi
+    // askıda kalıp bir sonraki sayfada anında uygulanıyordu — boş sekmede tüket/sıfırla.
+    LaunchedEffect(tab.url.isBlank()) {
+        if (tab.url.isBlank() && ui.pendingNav != null) viewModel.consumePendingNav()
+    }
 
     Box(
         Modifier
@@ -433,7 +505,8 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                 isBookmarked = isBookmarked,
                 adsBlocked = ui.adsBlocked,
                 trackersBlocked = ui.trackersBlocked,
-                history = history,
+                // O22: Öneriler geçmiş arama sorgusundan bağımsız akar
+                history = omniboxHistory,
                 focusRequester = omniboxFocus,
                 forceEditToken = if (isTv) ui.focusOmniboxToken else 0L,
                 onEditingChange = { omniboxEditing = it },
@@ -496,18 +569,32 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                         reloadToken = ui.webReloadToken,
                         pendingLoadUrl = ui.pendingLoadUrl,
                         pendingJs = ui.pendingJs,
+                        pendingHelperJs = ui.pendingHelperJs,
                         pendingFind = ui.pendingFind,
                         pendingFindNav = ui.pendingFindNav,
+                        pendingFindNavToken = ui.pendingFindNavToken,
                         pendingNav = ui.pendingNav,
+                        pendingNavToken = ui.pendingNavToken,
                         pendingScroll = ui.pendingScroll,
                         textZoom = textZoom,
                         onConsumeLoad = viewModel::consumePendingLoad,
                         onConsumeJs = viewModel::consumePendingJs,
+                        onConsumeHelperJs = viewModel::consumePendingHelperJs,
                         onConsumeFind = viewModel::consumePendingFind,
                         onConsumeFindNav = viewModel::consumePendingFindNav,
                         onConsumeNav = viewModel::consumePendingNav,
                         onConsumeScroll = viewModel::consumePendingScroll,
-                        onWebViewReady = { w -> if (webRef !== w) webRef = w }
+                        onWebViewReady = { tid, w ->
+                            if (w == null) {
+                                if (webRefTabId == tid) {
+                                    webRef = null
+                                    webRefTabId = ""
+                                }
+                            } else {
+                                webRef = w
+                                webRefTabId = tid
+                            }
+                        }
                     )
                 }
 
@@ -624,7 +711,19 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                 sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
             ) {
                 when (ui.sheet) {
-                    BrowserSheet.Tabs -> TabsSheet(viewModel, ui.tabs, ui.activeTabId, ui.secretMode)
+                    BrowserSheet.Tabs -> TabsSheet(
+                        viewModel, ui.tabs, ui.activeTabId, ui.secretMode,
+                        onEnterSecret = {
+                            when {
+                                ui.secretMode -> viewModel.toggleSecretMode(false)
+                                viewModel.prefs.hasSecretPassword() -> unlockSecretWithBiometric()
+                                else -> {
+                                    setSecretPinMode = true
+                                    showSecretPin = true
+                                }
+                            }
+                        }
+                    )
                     BrowserSheet.Menu -> MenuSheet(
                         tools = orderedMenu(menuOrder),
                         onCustomize = { viewModel.openSheet(BrowserSheet.MenuCustomize) }
@@ -909,31 +1008,53 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                     showSecretPin = false
                     setSecretPinMode = false
                     secretPin = ""
+                    secretPinError = null
                 },
                 title = { Text(if (setSecretPinMode) "Gizli mod PIN belirle" else "Gizli mod PIN") },
                 text = {
                     OutlinedTextField(
                         value = secretPin,
-                        onValueChange = { secretPin = it },
+                        onValueChange = {
+                            // D18: 32 karakter sınırı — SecretPinStore 4..32 dışında fırlatır
+                            secretPin = if (it.length > 32) it.take(32) else it
+                            secretPinError = null
+                        },
                         label = { Text("PIN") },
+                        isError = secretPinError != null,
+                        supportingText = secretPinError?.let { msg -> { Text(msg) } },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true
                     )
                 },
                 confirmButton = {
                     TextButton(onClick = {
+                        // D18: trim + aralık doğrulaması — 4+ boşluk veya 33+ karakter
+                        // IllegalArgumentException fırlatıp uygulamayı çökertiyordu
+                        val normalized = secretPin.trim()
                         if (setSecretPinMode) {
-                            if (secretPin.length >= 4) {
-                                viewModel.prefs.setSecretPassword(secretPin)
+                            if (normalized.length in 4..32) {
+                                viewModel.prefs.setSecretPassword(normalized)
                                 viewModel.toggleSecretMode(true)
                                 showSecretPin = false
                                 setSecretPinMode = false
                                 secretPin = ""
+                                secretPinError = null
+                            } else {
+                                secretPinError = "PIN 4–32 karakter olmalı"
                             }
-                        } else if (viewModel.prefs.checkSecretPassword(secretPin)) {
+                        } else if (normalized.isEmpty()) {
+                            secretPinError = "PIN girin"
+                        } else if (viewModel.prefs.secretPinLockMessage() != null) {
+                            // D19: Kilitliyken deneme bile yapılmaz, kalan süre gösterilir
+                            secretPinError = viewModel.prefs.secretPinLockMessage()
+                        } else if (viewModel.prefs.checkSecretPassword(normalized)) {
                             viewModel.toggleSecretMode(true)
                             showSecretPin = false
                             secretPin = ""
+                            secretPinError = null
+                        } else {
+                            // D19: Hatalı deneme sayılır; eşik dolunca kilit mesajı
+                            secretPinError = viewModel.prefs.secretPinLockMessage() ?: "PIN hatalı"
                         }
                     }) { Text(if (setSecretPinMode) "Kaydet ve aç" else "Aç") }
                 },
@@ -942,6 +1063,7 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                         showSecretPin = false
                         setSecretPinMode = false
                         secretPin = ""
+                        secretPinError = null
                     }) { Text("İptal") }
                 }
             )

@@ -129,6 +129,20 @@ object AdHideScript {
       wrap.style.setProperty('display', 'none', 'important');
     }
   }
+  // O16: innerText layout flush zorluyordu — textContent + eşleşme sonrası
+  // tek seferlik görünürlük doğrulaması (gizli şablon metni içeriği gizlemesin).
+  function rendered(el){
+    try {
+      if (el.offsetParent === null) {
+        var st = window.getComputedStyle(el);
+        if (st.position !== 'fixed') return false;
+      }
+      var r = el.getBoundingClientRect();
+      return r.width > 2 && r.height > 2 &&
+        r.bottom > -8 && r.top < window.innerHeight + 8 &&
+        r.right > -8 && r.left < window.innerWidth + 8;
+    } catch (e) { return false; }
+  }
   function adLikeContainer(el){
     var cur = el;
     for (var depth = 0; cur && depth < 5; depth++) {
@@ -169,11 +183,11 @@ object AdHideScript {
       for (var j = 0; j < boxes.length; j++) {
         var b = boxes[j];
         if (b.getAttribute('data-makay-gamble') === '1') continue;
-        var bt = b.innerText || '';
+        var bt = b.textContent || '';
         if (bt.length > 400) continue;
         var t = (b.getAttribute('aria-label') || b.title || b.alt || '').toLowerCase();
         if (!t) t = bt.slice(0, 300).toLowerCase();
-        if (GAMBLING_TEXT.test(t)) hideEl(b);
+        if (GAMBLING_TEXT.test(t) && rendered(b)) hideEl(b);
       }
     } catch (e) {}
   }
@@ -191,10 +205,10 @@ object AdHideScript {
       for (var i = 0; i < adish.length; i++) {
         var el = adish[i];
         if (el.getAttribute('data-makay-gamble') === '1') continue;
-        var full = el.innerText || '';
+        var full = el.textContent || '';
         if (!full || full.length > 400) continue;
         if (!GAMBLING_TEXT.test(full)) continue;
-        hideEl(el);
+        if (rendered(el)) hideEl(el);
       }
       // Video üstündeki şerit / kart: yalnızca video dışındaki küçük overlay çocukları
       var vids = document.querySelectorAll('video');
@@ -209,7 +223,7 @@ object AdHideScript {
             var kid = kids[k];
             if (kid === vid || kid.contains(vid)) continue;
             if (kid.getAttribute('data-makay-gamble') === '1') continue;
-            var kt = kid.innerText || '';
+            var kt = kid.textContent || '';
             if (!kt || kt.length > 400 || !GAMBLING_TEXT.test(kt)) continue;
             var h = kid.offsetHeight || 0;
             var pos = '';
@@ -231,11 +245,62 @@ object AdHideScript {
     inject(); collapseBlockedFrames(); hideGamblingBanners(); hideGamblingVideoOverlays();
   }, {once:true});
 
-  function clickAll(sel){
-    var nodes = document.querySelectorAll(sel);
-    for (var i=0;i<nodes.length;i++){
-      try { nodes[i].click(); } catch(e){}
+  var SKIP_SEL = [
+    '.ytp-ad-skip-button','.ytp-ad-skip-button-modern','.ytp-skip-ad-button',
+    '.ytp-ad-skip-button-container','.ytp-ad-skip-button-container button',
+    '.ytp-ad-overlay-close-button','.ytp-ad-overlay-close-container',
+    'button.ytp-ad-skip-button','button[class*="skip-button"]',
+    '.ima-skip-button','.ima-ad-skip','button[class*="ima-skip"]',
+    '.vjs-ad-skip','.vjs-skip-button','.jw-skip-button','.jw-skip',
+    '[class*="skipAd"]','[class*="skip-ad"]','[id*="skip-ad"]',
+    '.ad-skip-button','.skip_ad_button','.e-ad-skip','.skip-button','.ad-skip',
+    '.ytp-ad-overlay-close-button',
+    'button[aria-label*="Skip"]','button[aria-label*="Atla"]',
+    'button[aria-label*="Skip ad"]','button[aria-label*="Reklamı"]',
+    '[title*="Atla"]','[aria-label*="Reklamı atla"]',
+    '.videoAdUiSkipButton'
+  ].join(',');
+
+  // O15: Reklam yokken tıklama yok — düğme yalnız gerçekten görünür VEYA
+  // reklam bağlamındaysa basılır (gizli/kalan DOM düğmelerine saniyede
+  // ~8 otomatik tıklama atılıyordu).
+  function inAdContext(el){
+    try {
+      var p = el;
+      for (var d = 0; p && d < 5; d++) {
+        var cls = '';
+        try { cls = (p.className && p.className.baseVal !== undefined) ? p.className.baseVal : (p.className || ''); } catch (eC) {}
+        var hay = cls + ' ' + (p.id || '') + ' ' + ((p.getAttribute && p.getAttribute('aria-label')) || '');
+        if (/ad-showing|ad-interrupting|ytp-ad|video-ads|ima-|vjs-ad|jw-flag-ads|ad-playing|ad-container|ad-overlay|reklam/i.test(hay)) return true;
+        p = p.parentElement || null;
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  function clickSkip(adOn){
+    var nodes;
+    try { nodes = document.querySelectorAll(SKIP_SEL); } catch (eS) { return; }
+    for (var i = 0; i < nodes.length; i++) {
+      var n = nodes[i];
+      try {
+        if (!rendered(n)) continue;
+        if (!adOn && !inAdContext(n)) continue;
+        n.click();
+      } catch (e) {}
     }
+  }
+
+  // O16: Tam DOM taraması her 120 ms tik'te değil — 800 ms'de bir.
+  var lastHeavySweep = 0;
+  function heavySweep(force){
+    var now = new Date().getTime();
+    if (!force && now - lastHeavySweep < 800) return;
+    lastHeavySweep = now;
+    inject();
+    collapseBlockedFrames();
+    hideGamblingBanners();
+    hideGamblingVideoOverlays();
   }
 
   function adVisible(){
@@ -260,29 +325,26 @@ object AdHideScript {
 
   function trySkip(){
     try {
-      inject();
-      collapseBlockedFrames();
-      hideGamblingBanners();
-      hideGamblingVideoOverlays();
-      clickAll([
-        '.ytp-ad-skip-button','.ytp-ad-skip-button-modern','.ytp-skip-ad-button',
-        '.ytp-ad-skip-button-container','.ytp-ad-skip-button-container button',
-        '.ytp-ad-overlay-close-button','.ytp-ad-overlay-close-container',
-        'button.ytp-ad-skip-button','button[class*="skip-button"]',
-        '.ima-skip-button','.ima-ad-skip','button[class*="ima-skip"]',
-        '.vjs-ad-skip','.vjs-skip-button','.jw-skip-button','.jw-skip',
-        '[class*="skipAd"]','[class*="skip-ad"]','[id*="skip-ad"]',
-        '.ad-skip-button','.skip_ad_button','.e-ad-skip','.skip-button','.ad-skip',
-        '.ytp-ad-overlay-close-button',
-        'button[aria-label*="Skip"]','button[aria-label*="Atla"]',
-        'button[aria-label*="Skip ad"]','button[aria-label*="Reklamı"]',
-        '[title*="Atla"]','[aria-label*="Reklamı atla"]',
-        '.videoAdUiSkipButton'
-      ].join(','));
+      // O16: ağır DOM taraması800 ms throttle ile (120 ms'de tam tarama jank/ısı/pil üretiyordu)
+      heavySweep(false);
+      var adOn = adVisible();
+      // O15: reklam yokken tıklama yapılmaz (önce tıklama, sonra kontrol vardı)
+      clickSkip(adOn);
 
-      if (!adVisible()) {
+      if (!adOn) {
         var anyVid = document.querySelector('video');
-        if (anyVid) { try { if (anyVid.playbackRate > 2) anyVid.playbackRate = 1; } catch(e){} }
+        // D12: Yalnız bizim reklam hızımız (16x) geri alınır — kullanıcının
+        // meşru 2,5x/3x oynatma hızı 1'e çekilmez; varsa reklam öncesi hıza döner.
+        if (anyVid) {
+          try {
+            if (anyVid.playbackRate >= 8) {
+              var savedRate = anyVid.__makayRateSaved;
+              anyVid.playbackRate =
+                (typeof savedRate === 'number' && savedRate > 0 && savedRate < 8) ? savedRate : 1;
+              anyVid.__makayRateSaved = null;
+            }
+          } catch(e){}
+        }
         return;
       }
       // Prefer a video inside a player that explicitly reports an ad. The
@@ -300,7 +362,13 @@ object AdHideScript {
           if (v.currentTime < v.duration - 0.15) v.currentTime = Math.max(0, v.duration - 0.05);
         } catch(e){}
       }
-      try { if (v.playbackRate < 8) v.playbackRate = 16; } catch(e){}
+      try {
+        // D12: Reklam hızına geçmeden önce kullanıcının hızını sakla
+        if (v.playbackRate < 8) {
+          if (v.__makayRateSaved == null) v.__makayRateSaved = v.playbackRate;
+          v.playbackRate = 16;
+        }
+      } catch(e){}
     } catch(e){}
   }
   // Ad skip controls can appear between the old 400 ms polling ticks.

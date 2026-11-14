@@ -4,7 +4,18 @@ object ReaderModeScript {
     const val EXTRACT = """
 (function(){
   try {
-    var article = document.querySelector('article') || document.querySelector('main') || document.body;
+    // D11: İlk <article>'a körü güvenilmiyor — adaylardan metni en zengin olan
+    // seçilir; hiçbiri yeterli değilse tüm sayfaya düşülür.
+    var best = null, bestLen = 0;
+    var nodes = document.querySelectorAll('article, main, [role="main"], .post-content, .article-content, .entry-content');
+    for (var i = 0; i < nodes.length; i++) {
+      var n = nodes[i];
+      var t = '';
+      try { t = (n.innerText || '').trim(); } catch (eT) { t = ''; }
+      if (t.length > bestLen) { bestLen = t.length; best = n; }
+    }
+    var article = (best && bestLen >= 400) ? best :
+      (document.querySelector('article') || document.querySelector('main') || document.body);
     var title = document.title || '';
     var text = (article.innerText || '').trim();
     if (text.length > 80000) text = text.substring(0, 80000);
@@ -69,7 +80,8 @@ object VideoAssistantScript {
       if (!v) continue;
       var r = v.getBoundingClientRect();
       if (r.width >= 40 && r.height >= 40) return true;
-      if (v.readyState > 0 || (v.src||v.currentSrc)) return true;
+      // Görünmeyen fakat gerçekten oynayan video da geçerli (sticky/tam ekran)
+      if (!v.paused && v.readyState > 0) return true;
     }
     return false;
   }
@@ -80,9 +92,17 @@ object VideoAssistantScript {
       btn.style.display = 'none';
     }
   }
+  // D15: MutationObserver throttle'sızdı — yoğun DOM'da her mutasyonda tam
+  // tarama çalışıp kaydırmayı takılıyordu (300 ms'de en fazla bir tarama).
+  var syncPending = false;
+  function scheduleSync(){
+    if (syncPending) return;
+    syncPending = true;
+    setTimeout(function(){ syncPending = false; sync(); }, 300);
+  }
   sync();
   try {
-    new MutationObserver(sync).observe(document.documentElement,{childList:true,subtree:true});
+    new MutationObserver(scheduleSync).observe(document.documentElement,{childList:true,subtree:true});
   } catch(e) {}
   setInterval(sync, 2000);
 })();

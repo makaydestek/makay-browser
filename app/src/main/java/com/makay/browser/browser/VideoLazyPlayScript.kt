@@ -43,7 +43,10 @@ object VideoLazyPlayScript {
       timers.delete(v);
       allowed.add(v);
       try {
-        v.muted = v.muted || v.hasAttribute('muted');
+        // D14: Kullanıcı sesi açtıysa (volumechange ile işaretlenir) GERİ KAPATMA
+        if (!v.__makayUserUnmuted) {
+          v.muted = v.muted || v.hasAttribute('muted');
+        }
         var p = v.play();
         if (p && p.catch) p.catch(function(){});
       } catch (e2) {}
@@ -64,6 +67,12 @@ object VideoLazyPlayScript {
   function watch(v){
     if (!v || v.tagName !== 'VIDEO' || watched.has(v)) return;
     watched.add(v);
+    // D14: Kullanıcının açtığı ses, sonraki arm/pause döngüsünde geri kapatılmasın
+    try {
+      v.addEventListener('volumechange', function(){
+        if (!v.muted && v.volume > 0) v.__makayUserUnmuted = true;
+      }, true);
+    } catch (eV) {}
     try {
       v.setAttribute('preload', 'none');
       v.autoplay = false;

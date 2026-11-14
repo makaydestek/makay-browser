@@ -38,6 +38,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -77,23 +79,32 @@ fun BrowserWebView(
     reloadToken: Long,
     pendingLoadUrl: String?,
     pendingJs: String?,
+    pendingHelperJs: String? = null,
     pendingFind: String?,
     pendingFindNav: String? = null,
+    /** D3: Komut jetonları — aynı değerli tekrar efekti yeniden tetikler. */
+    pendingFindNavToken: Long = 0L,
     pendingNav: String?,
+    pendingNavToken: Long = 0L,
     pendingScroll: String? = null,
     textZoom: Int = 100,
     onConsumeLoad: () -> Unit,
     onConsumeJs: () -> Unit,
+    onConsumeHelperJs: () -> Unit = {},
     onConsumeFind: () -> Unit,
     onConsumeFindNav: () -> Unit = {},
     onConsumeNav: () -> Unit,
     onConsumeScroll: () -> Unit = {},
-    onWebViewReady: (WebView) -> Unit = {}
+    /** O14: Sekme kimliğiyle — BrowserApp yalnız aktif sekmenin WebView'ini referans alsın. */
+    onWebViewReady: (String, WebView?) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val activity = context as? ComponentActivity
     val holder = remember { WebViewChromeBridge() }
     val bridges = remember { mutableMapOf<String, MakayJsBridge>() }
+    // D4: Yeni WebView ilk loadUrl'i zaten attı — pendingLoadUrl efekti
+    // aynı URL'yi ikinci kez yüklemesin (çift istek / çift geçmiş girdisi).
+    val freshLoadUrls = remember { mutableMapOf<String, String>() }
     val defaultUa = remember { WebSettings.getDefaultUserAgent(context) }
     val pool = remember {
         TabWebViewPool(
@@ -102,6 +113,8 @@ fun BrowserWebView(
         )
     }
     val containerRef = remember { arrayOfNulls<FrameLayout>(1) }
+    // O14: Bir önceki aktif sekme — çıkan sekmenin CSS kilidi bırakılsın
+    val prevTabIdRef = remember { arrayOf(tabId) }
 
     DisposableEffect(activity) {
         if (activity == null) return@DisposableEffect onDispose { }
@@ -130,8 +143,18 @@ fun BrowserWebView(
             val req = holder.pendingPermissionRequest
             holder.pendingPermissionRequest = null
             if (req != null) {
-                val ok = granted.values.any { it }
-                if (ok) req.grant(req.resources) else req.deny()
+                // D29: Grant yalnız tanınan kaynaklara ve TÜM izinler
+                // onaylandığında — bilinmeyen türler asla verilmez.
+                val allowed = req.resources.filter { res ->
+                    res == PermissionRequest.RESOURCE_VIDEO_CAPTURE ||
+                        res == PermissionRequest.RESOURCE_AUDIO_CAPTURE
+                }
+                val allGranted = granted.isNotEmpty() && granted.values.all { it }
+                if (allowed.isNotEmpty() && allGranted) {
+                    req.grant(allowed.toTypedArray())
+                } else {
+                    req.deny()
+                }
             }
             val geoCb = holder.geoCallback
             val geoOrigin = holder.geoOrigin
@@ -170,6 +193,9 @@ fun BrowserWebView(
             viewModel.setVideoPlaying(false)
             holder.dismissOauthPopup()
             viewModel.setOauthOverlayVisible(false)
+            // O9: destroy edilmiş WebView'e JS/geri tuşu gönderilmemesi için
+            // referansı temizle (BrowserApp webRef'i null yapar).
+            onWebViewReady(tabId, null)
             runCatching { fileLauncher.unregister() }
             runCatching { permLauncher.unregister() }
             pool.destroyAll()
@@ -180,7 +206,7 @@ fun BrowserWebView(
 
     fun ensureWebView(tab: String, initialUrl: String): WebView {
         pool.get(tab)?.let { return it }
-        val bridge = bridges.getOrPut(tab) { MakayJsBridge(viewModel) }
+        val bridge = bridges.getOrPut(tab) { MakayJsBridge(viewModel, tab) }
         val ctx = context
         // shouldInterceptRequest runs off the UI thread; never query WebView properties there.
         val currentPageUrl = AtomicReference(initialUrl)
@@ -231,7 +257,6 @@ fun BrowserWebView(
                     if (viewModel.ui.value.activeTabId != tab) return
                     viewModel.onProgress(newProgress)
                 }
-
                 override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
                     if (view == null) {
                         callback?.onCustomViewHidden()
@@ -280,8 +305,18 @@ fun BrowserWebView(
 
                 override fun onPermissionRequest(request: PermissionRequest?) {
                     if (request == null) return
+                    // D29: Yalnız tanınan kaynaklar (kamera/mikrofon) değerlendirilir;
+                    // bilinmeyen/tanınmayan türler onaysız GRANT edilmiyor.
+                    val allowed = request.resources.filter { res ->
+                        res == PermissionRequest.RESOURCE_VIDEO_CAPTURE ||
+                            res == PermissionRequest.RESOURCE_AUDIO_CAPTURE
+                    }
+                    if (allowed.isEmpty()) {
+                        request.deny()
+                        return
+                    }
                     val needed = mutableListOf<String>()
-                    request.resources.forEach { res ->
+                    allowed.forEach { res ->
                         when (res) {
                             PermissionRequest.RESOURCE_VIDEO_CAPTURE ->
                                 needed += Manifest.permission.CAMERA
@@ -293,7 +328,7 @@ fun BrowserWebView(
                         ContextCompat.checkSelfPermission(ctx, it) != PackageManager.PERMISSION_GRANTED
                     }
                     if (missing.isEmpty()) {
-                        request.grant(request.resources)
+                        request.grant(allowed.toTypedArray())
                     } else {
                         holder.pendingPermissionRequest = request
                         holder.permLauncher?.launch(missing.toTypedArray())
@@ -614,7 +649,11 @@ fun BrowserWebView(
                     bridge.pageOrigin = u
                     // FedCM erken; lazy-video yalnızca sayfa bitince (kaydırma jank'ı olmasın)
                     view?.evaluateJavascript(PageBridgeScript.ssoAssist(), null)
-                    if (viewModel.ui.value.activeTabId != tab) return
+                    if (viewModel.ui.value.activeTabId != tab) {
+                        // O1: Arka planda başlayan sayfa — o sekmenin durumu güncellensin
+                        viewModel.onPageStartedBackground(tab, u)
+                        return
+                    }
                     if (viewModel.prefs.safeBrowsing.value &&
                         SafeBrowsing.isDangerous(u) &&
                         !viewModel.isUnsafeAllowed(u)
@@ -646,7 +685,12 @@ fun BrowserWebView(
                             }, 1200)
                         }
                     }
-                    if (viewModel.ui.value.activeTabId != tab) return
+                    if (viewModel.ui.value.activeTabId != tab) {
+                        // O1: Arka planda biten sayfa — `isLoading` kapatılmazsa
+                        // geri dönülen sekmede ilerleme çubuğu sonsuza kadar donuyordu.
+                        viewModel.onPageFinishedBackground(tab)
+                        return
+                    }
                     viewModel.onPageFinished(
                         url = finishedUrl,
                         title = view?.title.orEmpty(),
@@ -673,7 +717,15 @@ fun BrowserWebView(
                     if (u.startsWith("http") && !isAuthOrAccountUrl(u)) {
                         holder.oauthReturnUrl = u
                     }
-                    if (viewModel.ui.value.activeTabId != tab) return
+                    if (viewModel.ui.value.activeTabId != tab) {
+                        // O1: Arka planda gezinme — geri/ileri bayrağı o sekmede güncellensin
+                        viewModel.onNavigationStateBackground(
+                            tab,
+                            view?.canGoBack() == true,
+                            view?.canGoForward() == true
+                        )
+                        return
+                    }
                     viewModel.onNavigationState(
                         canBack = view?.canGoBack() == true,
                         canForward = view?.canGoForward() == true
@@ -721,6 +773,7 @@ fun BrowserWebView(
                 // Bundle / LRU evict sonrası geçmiş
             } else if (initialUrl.isNotBlank()) {
                 loadUrl(initialUrl)
+                freshLoadUrls[tab] = initialUrl
             }
         }
         pool.put(tab, web)
@@ -751,6 +804,9 @@ fun BrowserWebView(
         update = { container ->
             containerRef[0] = container
             pool.destroyMissing(openTabIds)
+            // D6: Kapatılan sekmelerin köprü nesneleri haritada kalmasın
+            bridges.keys.retainAll(openTabIds)
+            freshLoadUrls.keys.retainAll(openTabIds)
             val wv = ensureWebView(tabId, url)
             val dataSaverOn = viewModel.prefs.dataSaver.value
             val allow3p = allowThirdPartyCookies(viewModel)
@@ -799,7 +855,7 @@ fun BrowserWebView(
             holder.keepPopupHostOnTop(container)
             if (applied.readyWv !== wv) {
                 applied.readyWv = wv
-                onWebViewReady(wv)
+                onWebViewReady(tabId, wv)
             }
         }
     )
@@ -811,19 +867,35 @@ fun BrowserWebView(
     }
 
     LaunchedEffect(tabId) {
+        // O14: Sekme değişiminde çıkan sekmenin CSS tam ekran kilidini bırak
+        // (html/body overflow + video konumu o belgede kilitli kalıyordu).
+        val prevTab = prevTabIdRef[0]
+        prevTabIdRef[0] = tabId
+        if (prevTab != tabId) {
+            pool.get(prevTab)?.let { old ->
+                old.evaluateJavascript(VideoFullscreenController.EXIT_FULLSCREEN_JS, null)
+                runCatching { old.invalidate(); old.requestLayout() }
+            }
+        }
         holder.dismissOauthPopup()
         viewModel.setOauthOverlayVisible(false)
         val container = containerRef[0] ?: return@LaunchedEffect
         val wv = ensureWebView(tabId, url)
         pool.showOnly(container, tabId)
         holder.keepPopupHostOnTop(container)
-        onWebViewReady(wv)
+        onWebViewReady(tabId, wv)
     }
 
     LaunchedEffect(reloadToken, pendingLoadUrl, tabId) {
         val wv = pool.get(tabId) ?: return@LaunchedEffect
         val target = pendingLoadUrl
         if (!target.isNullOrBlank()) {
+            // D4: WebView oluşturulurken aynı URL zaten yüklenmişti — tekrar atma
+            val fresh = freshLoadUrls.remove(tabId)
+            if (fresh != null && (fresh == target || fresh == UrlUtils.stripTrackingParams(target))) {
+                onConsumeLoad()
+                return@LaunchedEffect
+            }
             if (viewModel.prefs.safeBrowsing.value &&
                 SafeBrowsing.isDangerous(target) &&
                 !viewModel.isUnsafeAllowed(target)
@@ -840,7 +912,15 @@ fun BrowserWebView(
         }
     }
 
-    LaunchedEffect(pendingNav, tabId) {
+    // O17: Geçmiş DB'si temizlenince canlı WebView'lerin geri/ileri listesi de
+    // temizlenir — aksi halde "Geri" eski sayfalara gidiyordu.
+    val clearHistoryToken by viewModel.webClearHistoryToken.collectAsState()
+    LaunchedEffect(clearHistoryToken) {
+        if (clearHistoryToken == 0L) return@LaunchedEffect
+        pool.all().forEach { w -> runCatching { w.clearHistory() } }
+    }
+
+    LaunchedEffect(pendingNav, pendingNavToken, tabId) {
         val nav = pendingNav ?: return@LaunchedEffect
         val wv = pool.get(tabId) ?: return@LaunchedEffect
         when (nav) {
@@ -860,13 +940,22 @@ fun BrowserWebView(
         onConsumeJs()
     }
 
+    // O2: Yardımcı script'ler ayrı kanaldan — kullanıcı isteği pendingJs'ini ezmez,
+    // sonuçları da asistan/kayıt yönlendiricisine gitmez (callback yok).
+    LaunchedEffect(pendingHelperJs, tabId) {
+        val js = pendingHelperJs ?: return@LaunchedEffect
+        val wv = pool.get(tabId) ?: return@LaunchedEffect
+        wv.evaluateJavascript(js, null)
+        onConsumeHelperJs()
+    }
+
     LaunchedEffect(pendingFind, tabId) {
         val q = pendingFind ?: return@LaunchedEffect
         pool.get(tabId)?.findAllAsync(q)
         onConsumeFind()
     }
 
-    LaunchedEffect(pendingFindNav, tabId) {
+    LaunchedEffect(pendingFindNav, pendingFindNavToken, tabId) {
         val nav = pendingFindNav ?: return@LaunchedEffect
         val wv = pool.get(tabId) ?: return@LaunchedEffect
         when (nav) {

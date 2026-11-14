@@ -11,7 +11,9 @@ object PrivacyGuardScript {
   window.__makayPrivacyGuard = true;
   try {
     var head = document.head || document.documentElement;
-    if (head && !document.querySelector('meta[name="referrer"][data-makay]')) {
+    // D13: Sitenin kendi referrer politikası varsa EZİLMEZ (ör. no-referrer
+    // kuran site daha sıkı koruma istiyor; ilk meta kazanır).
+    if (head && !document.querySelector('meta[name="referrer"]')) {
       var m = document.createElement('meta');
       m.setAttribute('name', 'referrer');
       m.setAttribute('content', 'strict-origin-when-cross-origin');

@@ -6,4 +6,9 @@
     <exclude domain="sharedpref" path="makay_password_vault_fallback.xml" />
     <exclude domain="sharedpref" path="makay_wg_secure_fallback.xml" />
     <exclude domain="sharedpref" path="makay_secret_secure_fallback.xml" />
+    <!-- D17: Şifreli gizli mod yer imleri dahil tüm DB yedek dışına —
+         bulut yedeği/aktarım geçmiş + gizli kayıtları sızdırmasın. -->
+    <exclude domain="database" path="makay_browser.db" />
+    <exclude domain="database" path="makay_browser.db-wal" />
+    <exclude domain="database" path="makay_browser.db-shm" />
 </full-backup-content>

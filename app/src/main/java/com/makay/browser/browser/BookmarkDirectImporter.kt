@@ -89,6 +89,21 @@ object BookmarkDirectImporter {
 
     private val exportExtensions = listOf(".html", ".htm", ".txt", ".json", ".csv")
 
+    /** D21: Yer imi dışa aktarım dosyaları küçük olsa da sınırsız okuma OOM üretir. */
+    private const val MAX_IMPORT_BYTES = 20L * 1024 * 1024
+
+    /** D21: İçerik imzası — dosya adı ipucu yoksa gerçek yer imi dosyası mı? */
+    private fun looksLikeBookmarkFile(text: String, name: String): Boolean {
+        val lowerName = name.lowercase()
+        if (exportNameHints.any { lowerName.contains(it) }) return true
+        val head = text.take(8192)
+        return head.contains("NETSCAPE-BookmarkFile", true) ||
+            head.contains("<DL>", true) ||
+            head.contains("bookmark_bar", true) ||
+            head.contains("\"roots\"", true) ||
+            (head.contains("<!doctype", true) && head.contains("bookmark", true))
+    }
+
     fun importFromBrowser(
         context: Context,
         packageName: String,
@@ -287,9 +302,10 @@ object BookmarkDirectImporter {
         if (exportExtensions.none { lower.endsWith(it) }) return false
         // Genel isimler: bookmarks.txt, Samsung Internet Bookmarks.html, ...
         if (exportNameHints.any { lower.contains(it) }) return true
-        // Uzantı .html/.htm ise ipucu olmasa da aday (bazı OEM’ler rastgele ad verir)
-        return lower.endsWith(".html") || lower.endsWith(".htm") ||
-            lower.endsWith(".txt") || lower.endsWith(".json")
+        // D21: .txt/.json/.csv evrensel dosya adlarıdır — ipucu olmadan yer imi
+        // sayılmaz (rahatça yanlış dosya içe aktarılıyordu). HTML adayı kalır;
+        // son karar içerik imzası + parse ile verilir (bkz. looksLikeBookmarkFile).
+        return lower.endsWith(".html") || lower.endsWith(".htm")
     }
 
     private fun findRecentBookmarkExport(
@@ -371,7 +387,11 @@ object BookmarkDirectImporter {
         }.ifEmpty { ranked }
 
         for (file in preferred.take(8)) {
+            // D21: Boyut sınırı — GB'lık dosya readText ile OOM çökertiyordu
+            if (!file.isFile || file.length() > MAX_IMPORT_BYTES) continue
             val text = runCatching { file.readText(Charsets.UTF_8) }.getOrNull() ?: continue
+            // D21: İçerik doğrulaması — dosya adı ipucu yoksa yer imi imzası aranır
+            if (!looksLikeBookmarkFile(text, file.name)) continue
             val parsed = BookmarkImportParser.parse(
                 text,
                 preserveFolders = true,

@@ -17,7 +17,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         DownloadEntity::class
     ],
     version = 4,
-    exportSchema = false
+    // D16: Şema dışa aktarımı açık — migration'lar şema dosyasıyla
+    // doğrulanabilir (schemas/ altına JSON yazılır).
+    exportSchema = true
 )
 abstract class BrowserDatabase : RoomDatabase() {
     abstract fun bookmarks(): BookmarkDao

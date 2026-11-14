@@ -101,7 +101,9 @@ internal fun TabsSheet(
     vm: BrowserViewModel,
     tabs: List<com.makay.browser.browser.BrowserTab>,
     activeId: String,
-    secret: Boolean
+    secret: Boolean,
+    // K3: Gizli moda giriş PIN/biyometrik kapısından geçmeli (menüyle aynı denetim).
+    onEnterSecret: () -> Unit = {}
 ) {
     val swipeDismissThreshold = with(LocalDensity.current) { 80.dp.toPx() }
     val browserState by vm.ui.collectAsState()
@@ -180,10 +182,7 @@ internal fun TabsSheet(
         }
         Spacer(Modifier.height(8.dp))
         TextButton(onClick = {
-            if (secret) vm.toggleSecretMode(false) else {
-                // PIN/biyometrik BrowserApp MenuSheet üzerinden; burada doğrudan açmayı dene
-                vm.toggleSecretMode(true)
-            }
+            if (secret) vm.toggleSecretMode(false) else onEnterSecret()
         }) { Text(if (secret) "Gizli modu kapat" else "Gizli moda geç") }
     }
 }
@@ -827,6 +826,14 @@ internal fun MenuCustomizeSheet(order: String, onChange: (String) -> Unit) {
         ids = cleaned
         onChange(cleaned.joinToString(","))
     }
+    // O24: Liste sıralamayı gerçekten yansıtsın — önce etkin araçlar (seçilen
+    // sıra ile), sonra kapatılanlar (katalog sırası). Eski hâlde satırlar
+    // hep katalog sırasındaydı; oklar/ürükleme görsel olarak hiç değişmiyordu.
+    val ordered = remember(ids) {
+        val enabled = ids.toSet()
+        ids.mapNotNull { id -> MenuCatalog.firstOrNull { it.id == id } } +
+            MenuCatalog.filter { it.id !in enabled }
+    }
     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
         Text("Araçları düzenle", fontWeight = FontWeight.Bold, fontSize = 20.sp)
         Text(
@@ -836,7 +843,7 @@ internal fun MenuCustomizeSheet(order: String, onChange: (String) -> Unit) {
         )
         TextButton(onClick = { commit(MenuCatalog.map { it.id }) }) { Text("Varsayılana dön") }
         LazyColumn(Modifier.heightIn(max = 460.dp)) {
-            items(MenuCatalog, key = { it.id }) { tool ->
+            items(ordered, key = { it.id }) { tool ->
                 val index = ids.indexOf(tool.id)
                 val accum = remember(tool.id) { floatArrayOf(0f) }
                 Row(

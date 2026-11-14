@@ -21,10 +21,27 @@ data class BookmarkFileContent(
  */
 object BookmarkFileReader {
 
+    /** D21: Sınırsız okuma GB'lık dosyada OOM — en fazla 20 MB. */
+    private const val MAX_BYTES = 20L * 1024 * 1024
+
     fun read(resolver: ContentResolver, uri: Uri): BookmarkFileContent {
         val name = queryDisplayName(resolver, uri)
-        val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+        val stream = resolver.openInputStream(uri)
             ?: error("Dosya açılamadı (izin veya yol)")
+        val bytes = stream.use { input ->
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(16 * 1024)
+            var total = 0L
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                total += n
+                // D21: Sınırı aşınca null dön → açıkça hata ver (OOM değil)
+                if (total > MAX_BYTES) return@use null
+                out.write(buf, 0, n)
+            }
+            out.toByteArray()
+        } ?: error("Dosya çok büyük (en fazla ${MAX_BYTES / (1024 * 1024)} MB)")
         if (bytes.isEmpty()) error("Dosya boş")
 
         val (text, enc) = decodeBest(bytes)

@@ -35,7 +35,9 @@ object BrowserOauthFlow {
         if (host == "appleid.apple.com" || host.endsWith(".appleid.apple.com")) return true
         if (host == "login.microsoftonline.com" || host.endsWith(".login.microsoftonline.com")) return true
         if (host == "login.live.com" || host == "account.live.com") return true
-        if (host.endsWith("facebook.com") && (
+        // D23: Noktasız suffix — "notfacebook.com" / "myfacebook.com.evil.tld"
+        // facebook sanılıyordu; yalnız kök alan adı veya alt alan adı eşleşir.
+        if ((host == "facebook.com" || host.endsWith(".facebook.com")) && (
                 "oauth" in url || "dialog" in url || "/login" in url || "facebook.com/v" in url
                 )
         ) return true

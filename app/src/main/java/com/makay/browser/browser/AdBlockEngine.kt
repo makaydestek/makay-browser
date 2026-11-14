@@ -24,10 +24,11 @@ class AdBlockEngine(context: Context) {
     private val blockedHosts = ConcurrentHashMap.newKeySet<String>()
     private val gamblingHosts = ConcurrentHashMap.newKeySet<String>()
     private val recentBlockedHosts = java.util.concurrent.ConcurrentLinkedDeque<String>()
-    @Volatile var adsBlocked: Long = 0
-        private set
-    @Volatile var trackersBlocked: Long = 0
-        private set
+    // D5: shouldBlock farklı thread'lerden çağrılır — atomik sayaç (kayıpsız sayım)
+    private val _adsBlocked = java.util.concurrent.atomic.AtomicLong(0)
+    private val _trackersBlocked = java.util.concurrent.atomic.AtomicLong(0)
+    val adsBlocked: Long get() = _adsBlocked.get()
+    val trackersBlocked: Long get() = _trackersBlocked.get()
 
     init {
         loadHostAsset(context, "adblock_hosts.txt", blockedHosts)
@@ -70,19 +71,19 @@ class AdBlockEngine(context: Context) {
 
         // Video VAST/IMA — Temel+
         if (isVideoAdRequest(url, host)) {
-            adsBlocked++
+            _adsBlocked.incrementAndGet()
             rememberBlocked(host)
             return true
         }
         // Bahis / iddaa / casino — Temel+
         if (isGamblingAdRequest(url, host, isMainFrame)) {
-            adsBlocked++
+            _adsBlocked.incrementAndGet()
             rememberBlocked(host)
             return true
         }
         // EasyList tarzı yol kalıpları — yalnızca alt kaynak (ana belgeyi bozma)
         if (!isMainFrame && level != TrackingProtection.BASIC && isPathAdRequest(url)) {
-            adsBlocked++
+            _adsBlocked.incrementAndGet()
             rememberBlocked(host)
             return true
         }
@@ -102,7 +103,11 @@ class AdBlockEngine(context: Context) {
         // (içerik sitesi yanlışlıkla listede olsa bile gezinmeyi bozma)
         if (isMainFrame && !isPureAdOrTrackerHost(host)) return false
 
-        if (matches(host, ANALYTICS) || matches(host, STRICT_EXTRA)) trackersBlocked++ else adsBlocked++
+        if (matches(host, ANALYTICS) || matches(host, STRICT_EXTRA)) {
+            _trackersBlocked.incrementAndGet()
+        } else {
+            _adsBlocked.incrementAndGet()
+        }
         rememberBlocked(host)
         return true
     }
@@ -196,8 +201,8 @@ class AdBlockEngine(context: Context) {
     fun privacyReport(): Pair<Long, Long> = adsBlocked to trackersBlocked
 
     fun resetCounters() {
-        adsBlocked = 0
-        trackersBlocked = 0
+        _adsBlocked.set(0)
+        _trackersBlocked.set(0)
     }
 
     /** O(alan adı derinliği) — listedeki her host için endsWith taraması yok. */

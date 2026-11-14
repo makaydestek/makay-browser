@@ -223,6 +223,20 @@ class BrowserPreferences private constructor(context: Context) {
     fun checkSecretPassword(pin: String): Boolean = secretPinStore.checkPassword(pin)
     fun clearSecretPassword() = secretPinStore.clearPassword()
 
+    /** D19: PIN brute-force kilidi — kalan süre (ms), 0 = açık. */
+    fun secretPinLockRemainingMs(): Long = secretPinStore.lockRemainingMs()
+
+    /** D19: Kilit mesajı — "X sn sonra tekrar deneyin" (kilit yoksa null). */
+    fun secretPinLockMessage(): String? {
+        val ms = secretPinStore.lockRemainingMs()
+        if (ms <= 0) return null
+        val sec = (ms + 999) / 1000
+        return when {
+            sec >= 60 -> "Çok fazla hatalı deneme — ${sec / 60} dk ${sec % 60} sn sonra tekrar deneyin"
+            else -> "Çok fazla hatalı deneme — $sec sn sonra tekrar deneyin"
+        }
+    }
+
     private fun readEngine(): SearchEngine {
         val name = prefs.getString("search_engine", SearchEngine.GOOGLE.name)
         return runCatching { SearchEngine.valueOf(name!!) }.getOrDefault(SearchEngine.GOOGLE)

@@ -15,14 +15,35 @@ import java.util.concurrent.ConcurrentHashMap
 object SecurePrefsFactory {
 
     private const val TAG = "SecurePrefs"
+    private const val MAX_FALLBACKS = 3
 
     fun create(context: Context, fileName: String): SharedPreferences {
         val app = context.applicationContext
         return try {
-            build(app, fileName)
-        } catch (t: Throwable) {
-            Log.e(TAG, "Encrypted prefs bozuldu ($fileName), sıfırlanıyor", t)
-            wipe(app, fileName)
+            val ok = build(app, fileName)
+            resetFallback(app, fileName)
+            ok
+        } catch (first: Throwable) {
+            // O20: Her hata veri kaybı üretmez — Keystore/IO hataları geçici olabilir.
+            // Önce bir kez daha dene; dosya yalnız kalıcı olarak açılamıyorsa silinsin.
+            val retry = runCatching { build(app, fileName) }
+            if (retry.isSuccess) {
+                Log.w(TAG, "Encrypted prefs ilk denemede açılamadı ($fileName), yeniden denemede açıldı")
+                resetFallback(app, fileName)
+                return retry.getOrThrow()
+            }
+            val second = retry.exceptionOrNull() ?: first
+            val attempts = incrementFallback(app, fileName)
+            // Gerçek şifreleme bozulması ya da üst üste 3 başarısız açılış:
+            // o zaman dosya sıfırlanır (tek seferlik Keystore hatası asla silmez).
+            if (looksLikeCorruption(second) || attempts >= MAX_FALLBACKS) {
+                Log.e(TAG, "Encrypted prefs açılamadı ($fileName), sıfırlanıyor (deneme=$attempts)", second)
+                wipe(app, fileName)
+                resetFallback(app, fileName)
+            } else {
+                Log.e(TAG, "Encrypted prefs açılamadı ($fileName); dosya KORUNUYOR, bellek içi prefs", second)
+                return MemorySharedPreferences()
+            }
             try {
                 build(app, fileName)
             } catch (t2: Throwable) {
@@ -30,6 +51,43 @@ object SecurePrefsFactory {
                 MemorySharedPreferences()
             }
         }
+    }
+
+    /** Yalnız şifreleme/çözme bozulmaları dosyayı silmeyi hak eder. */
+    private fun looksLikeCorruption(t: Throwable): Boolean {
+        var c: Throwable? = t
+        var depth = 0
+        while (c != null && depth < 6) {
+            if (c is javax.crypto.AEADBadTagException ||
+                c is javax.crypto.BadPaddingException ||
+                c is java.security.cert.CertificateException
+            ) return true
+            val msg = c.message.orEmpty()
+            if (msg.contains("decrypt", true) ||
+                msg.contains("bad tag", true) ||
+                msg.contains("encode", true) ||
+                msg.contains("decode", true)
+            ) return true
+            c = c.cause
+            depth++
+        }
+        return false
+    }
+
+    private fun fallbackPrefs(app: Context): SharedPreferences =
+        runCatching {
+            app.getSharedPreferences("secure_prefs_fallback", Context.MODE_PRIVATE)
+        }.getOrNull() ?: MemorySharedPreferences()
+
+    private fun incrementFallback(app: Context, fileName: String): Int {
+        val p = fallbackPrefs(app)
+        val next = runCatching { p.getInt(fileName, 0) }.getOrDefault(0) + 1
+        runCatching { p.edit().putInt(fileName, next).apply() }
+        return next
+    }
+
+    private fun resetFallback(app: Context, fileName: String) {
+        runCatching { fallbackPrefs(app).edit().remove(fileName).apply() }
     }
 
     private fun build(app: Context, fileName: String): SharedPreferences {

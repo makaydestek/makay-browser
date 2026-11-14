@@ -27,6 +27,9 @@ class TabWebViewPool(
 
     fun contains(tabId: String): Boolean = views.containsKey(tabId)
 
+    /** O17: Geçmiş temizliği — havuzdaki tüm canlı WebView'lerin gezinme listesi. */
+    fun all(): List<WebView> = views.values.toList()
+
     fun get(tabId: String): WebView? = views[tabId]
 
     fun put(tabId: String, webView: WebView) {

@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.fragment.app.FragmentActivity
 import com.makay.browser.browser.BrowserViewModel
+import com.makay.browser.browser.UrlUtils
 import com.makay.browser.data.ThemeRepository
 import com.makay.browser.ui.AppWithSplash
 import com.makay.browser.ui.theme.MakayBrowserTheme
@@ -82,7 +83,13 @@ class MainActivity : FragmentActivity() {
     private fun handleBrowseIntent(intent: Intent?) {
         if (intent == null) return
         when (intent.action) {
-            Intent.ACTION_VIEW -> intent.dataString?.let { browserVm.loadUrl(it) }
+            // K1: Dış uygulamalardan gelen ACTION_VIEW yalnız http/https kabul eder.
+            // javascript: gibi şemalar loadUrl ile o anki sayfanın bağlamında çalışıp
+            // açık sekmenin çerezlerini/DOM'unu okuyabilir (izinsiz exported bileşen).
+            Intent.ACTION_VIEW -> {
+                val target = intent.dataString?.trim().orEmpty()
+                if (target.isNotEmpty() && UrlUtils.isHttp(target)) browserVm.loadUrl(target)
+            }
             Intent.ACTION_WEB_SEARCH -> {
                 val q = intent.getStringExtra("query") ?: intent.getStringExtra(Intent.EXTRA_TEXT)
                 if (!q.isNullOrBlank()) browserVm.submitAddress(q)
@@ -98,10 +105,16 @@ class MainActivity : FragmentActivity() {
         if (intent == null) return
         val show = intent.getBooleanExtra(AppUpdateRepository.EXTRA_SHOW_UPDATE, false)
         if (!show) return
+        // D26: Güncelleme akışı üçüncü tarafla tetiklenemez — extra'ların
+        // yanında uygulama-özel jeton doğrulanır (exported MainActivity).
+        val token = intent.getStringExtra(AppUpdateRepository.EXTRA_UPDATE_TOKEN)
+        val trusted = token != null && token == AppUpdateRepository.trustedToken(this)
         val auto = intent.getBooleanExtra(AppUpdateRepository.EXTRA_AUTO_DOWNLOAD, false)
         intent.removeExtra(AppUpdateRepository.EXTRA_SHOW_UPDATE)
         intent.removeExtra(AppUpdateRepository.EXTRA_AUTO_DOWNLOAD)
         intent.removeExtra(AppUpdateRepository.EXTRA_UPDATE_TAG)
+        intent.removeExtra(AppUpdateRepository.EXTRA_UPDATE_TOKEN)
+        if (!trusted) return
         _updateFromNotification.value = true
         _updateAutoDownload.value = auto
         _updatePromptToken.longValue = System.currentTimeMillis()

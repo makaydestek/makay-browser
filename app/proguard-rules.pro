@@ -20,6 +20,10 @@
 -keep class com.makay.browser.browser.SessionStore$SavedTab { *; }
 -keepclassmembers class com.makay.browser.browser.SessionStore$SavedSession { <fields>; }
 -keepclassmembers class com.makay.browser.browser.SessionStore$SavedTab { <fields>; }
+# D28: Gson ile yansımalı okunan yedek paketi — R8 alan adlarını değiştirirse
+# farklı sürüm/cihazdan alınan yedek okunamıyordu.
+-keep class com.makay.browser.account.MakayAccountRepository$SyncBundle { *; }
+-keepclassmembers class com.makay.browser.account.MakayAccountRepository$SyncBundle { <fields>; }
 
 # Manifest bileşenleri
 -keep class com.makay.browser.MakayBrowserApplication { *; }

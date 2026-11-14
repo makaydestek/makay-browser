@@ -43,35 +43,55 @@ class AppUpdateViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             _state.update { it.copy(checking = true, error = null) }
             // Makay VideoPlayer ile aynı: açılışta force kontrol + kısa ağ retry
-            var update = runCatching {
-                withContext(Dispatchers.IO) { repository.checkForUpdate(force = true) }
-            }.getOrNull()
-            if (update == null) {
-                kotlinx.coroutines.delay(2_000)
-                update = runCatching {
+            // D25: Ağ/imza hatası "güncel" sayılıyordu — hata ayrı tutulur.
+            var update: AvailableUpdate? = null
+            var lastError: String? = null
+            repeat(2) { attempt ->
+                val result = runCatching {
                     withContext(Dispatchers.IO) { repository.checkForUpdate(force = true) }
-                }.getOrNull()
-            }
-            if (update != null && !postponedThisSession) {
-                runCatching { repository.showUpdateNotification(update) }
-                _state.update {
-                    it.copy(
-                        checking = false,
-                        available = update,
-                        dialogVisible = true,
-                        statusMessage = "Yeni sürüm: ${update.versionName}",
-                        error = null
-                    )
                 }
-            } else {
-                _state.update {
-                    it.copy(
-                        checking = false,
-                        available = update,
-                        dialogVisible = false,
-                        statusMessage = null,
-                        error = null
-                    )
+                update = result.getOrNull()
+                lastError = result.exceptionOrNull()?.let { e ->
+                    e.localizedMessage ?: e.message ?: "bilinmeyen hata"
+                }
+                if (update == null && attempt == 0) kotlinx.coroutines.delay(2_000)
+            }
+            val found = update
+            when {
+                found != null && !postponedThisSession -> {
+                    runCatching { repository.showUpdateNotification(found) }
+                    _state.update {
+                        it.copy(
+                            checking = false,
+                            available = found,
+                            dialogVisible = true,
+                            statusMessage = "Yeni sürüm: ${found.versionName}",
+                            error = null
+                        )
+                    }
+                }
+                found == null && lastError != null -> {
+                    // D25: Kontrol başarısız — kullanıcıya bildirilir, "güncel" denmez
+                    _state.update {
+                        it.copy(
+                            checking = false,
+                            available = null,
+                            dialogVisible = false,
+                            statusMessage = null,
+                            error = "Güncelleme kontrol edilemedi: $lastError"
+                        )
+                    }
+                }
+                else -> {
+                    _state.update {
+                        it.copy(
+                            checking = false,
+                            available = found,
+                            dialogVisible = false,
+                            statusMessage = null,
+                            error = null
+                        )
+                    }
                 }
             }
         }
@@ -82,18 +102,36 @@ class AppUpdateViewModel(application: Application) : AndroidViewModel(applicatio
             postponedThisSession = false
             _state.update { it.copy(checking = true, error = null) }
             val update = _state.value.available
-                ?: runCatching {
-                    withContext(Dispatchers.IO) { repository.checkForUpdate(force = true) }
-                }.getOrNull()
             if (update == null) {
+                // D25: Yeniden kontrol hatası "Uygulama güncel" diye sunuluyordu
+                val result = runCatching {
+                    withContext(Dispatchers.IO) { repository.checkForUpdate(force = true) }
+                }
+                val fresh = result.getOrNull()
+                val err = result.exceptionOrNull()?.let { e ->
+                    e.localizedMessage ?: e.message ?: "bilinmeyen hata"
+                }
+                if (fresh == null) {
+                    _state.update {
+                        it.copy(
+                            checking = false,
+                            dialogVisible = false,
+                            statusMessage = if (err == null) "Uygulama güncel" else null,
+                            error = err?.let { e -> "Güncelleme kontrol edilemedi: $e" }
+                        )
+                    }
+                    return@launch
+                }
                 _state.update {
                     it.copy(
                         checking = false,
-                        dialogVisible = false,
-                        statusMessage = "Uygulama güncel",
+                        available = fresh,
+                        dialogVisible = true,
+                        statusMessage = "Yeni sürüm: ${fresh.versionName}",
                         error = null
                     )
                 }
+                if (autoDownload && activity != null) startDownloadAndInstall(activity)
                 return@launch
             }
             _state.update {

@@ -34,8 +34,15 @@ fun SslCertificate?.toSiteInfo(): SiteCertificateInfo? {
  * Parola yakalama yalnızca [BrowserViewModel.acceptsPasswordBridge] true iken işlenir;
  * origin aktif sekme host'u ile eşleşmelidir.
  */
-class MakayJsBridge(private val viewModel: BrowserViewModel) {
+class MakayJsBridge(
+    private val viewModel: BrowserViewModel,
+    /** O13: Köprü kurulduğu sekmenin kimliği — olay yalnız aktif sekme için işlenir. */
+    private val tabId: String = ""
+) {
     @Volatile var pageOrigin: String = ""
+
+    private fun isActiveTab(): Boolean =
+        tabId.isEmpty() || tabId == viewModel.ui.value.activeTabId
 
     @JavascriptInterface
     fun onScroll(y: Int) {
@@ -44,8 +51,21 @@ class MakayJsBridge(private val viewModel: BrowserViewModel) {
 
     @JavascriptInterface
     fun onVideoPlayback(state: String?) {
+        // O13: Arka planda çalan video, aktif sekmenin "oynuyor" durumunu
+        // ele geçirip yeni sekmede istenmeyen otomatik tam ekranı tetikliyordu.
+        if (!isActiveTab()) return
         val playing = state.equals("play", true) || state.equals("fs", true)
-        viewModel.setVideoPlaying(playing)
+        viewModel.setVideoPlayingForTab(tabId, playing)
+    }
+
+    /**
+     * O11: JS'teki `failRestore` (400ms güvenlik ağı) CSS tam ekranı sayfada
+     * geri alıyor ama Kotlin bayrağı (`cssVideoFullscreen`) true kalıyordu.
+     */
+    @JavascriptInterface
+    fun onVideoFsRestored() {
+        if (!isActiveTab()) return
+        viewModel.notifyCssFsRestored()
     }
 
     @JavascriptInterface

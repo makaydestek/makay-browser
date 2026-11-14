@@ -15,6 +15,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -48,6 +49,14 @@ import java.util.Locale
 
 private enum class HistoryFilter { ALL, TODAY, WEEK, MONTH }
 
+/** O23: Silme onayı — kapsam (tüm geçmiş / görünen kayıt / klasör) onayda belirtilir. */
+private class ConfirmAction(
+    val title: String,
+    val message: String,
+    val label: String,
+    val onConfirm: () -> Unit
+)
+
 private sealed class HistoryPath {
     data object Root : HistoryPath()
     data class Year(val year: Int) : HistoryPath()
@@ -66,6 +75,7 @@ internal fun HistoryBrowserSheet(
     var path by remember { mutableStateOf<HistoryPath>(HistoryPath.Root) }
     val isTv = LocalContext.current.isLeanbackTv()
     var searchArmed by remember { mutableStateOf(false) }
+    var pendingClear by remember { mutableStateOf<ConfirmAction?>(null) }
 
     val filtered = remember(history, filter, historyQuery) {
         val now = System.currentTimeMillis()
@@ -124,17 +134,46 @@ internal fun HistoryBrowserSheet(
                 Text("Geçmiş", fontWeight = FontWeight.Bold, fontSize = 20.sp)
             }
             TextButton(onClick = {
-                when (val p = path) {
-                    HistoryPath.Root -> viewModel.clearHistory()
-                    is HistoryPath.Year -> viewModel.deleteHistoryYear(p.year)
-                    is HistoryPath.Month -> viewModel.deleteHistoryMonth(p.year, p.month)
-                    is HistoryPath.Day -> viewModel.deleteHistoryDay(p.year, p.month, p.day)
-                }
-                if (path !is HistoryPath.Root) {
-                    path = when (val p = path) {
-                        is HistoryPath.Day -> HistoryPath.Month(p.year, p.month)
-                        is HistoryPath.Month -> HistoryPath.Year(p.year)
-                        else -> HistoryPath.Root
+                // O23: Önce kapsam belirlenip onay sorulur; filtre/arama
+                // aktken tüm geçmiş DEĞİL yalnız görünen kayıtlar silinir.
+                val scoped = historyQuery.isNotBlank() || filter != HistoryFilter.ALL
+                pendingClear = if (scoped) {
+                    ConfirmAction(
+                        title = "Görünen kayıtlar silinsin mi?",
+                        message = "Yalnız arama/filtreyle görünen ${filtered.size} kayıt " +
+                            "silinecek; diğer geçmiş kayıtları korunur.",
+                        label = "Sil"
+                    ) { viewModel.clearHistoryItems(filtered) }
+                } else when (val p = path) {
+                    HistoryPath.Root -> ConfirmAction(
+                        title = "Tüm geçmiş silinsin mi?",
+                        message = "Tüm geçmiş kayıtları kalıcı olarak silinecek. " +
+                            "Bu işlem geri alınamaz.",
+                        label = "Tümünü sil"
+                    ) { viewModel.clearHistory() }
+                    is HistoryPath.Year -> ConfirmAction(
+                        title = "${p.year} yılı silinsin mi?",
+                        message = "Bu yıla ait tüm geçmiş kayıtları silinecek.",
+                        label = "Sil"
+                    ) {
+                        viewModel.deleteHistoryYear(p.year)
+                        path = HistoryPath.Root
+                    }
+                    is HistoryPath.Month -> ConfirmAction(
+                        title = "Bu ay silinsin mi?",
+                        message = "Bu aya ait tüm geçmiş kayıtları silinecek.",
+                        label = "Sil"
+                    ) {
+                        viewModel.deleteHistoryMonth(p.year, p.month)
+                        path = HistoryPath.Year(p.year)
+                    }
+                    is HistoryPath.Day -> ConfirmAction(
+                        title = "Bu gün silinsin mi?",
+                        message = "Bu güne ait tüm geçmiş kayıtları silinecek.",
+                        label = "Sil"
+                    ) {
+                        viewModel.deleteHistoryDay(p.year, p.month, p.day)
+                        path = HistoryPath.Month(p.year, p.month)
                     }
                 }
             }) {
@@ -291,6 +330,24 @@ internal fun HistoryBrowserSheet(
                 }
             }
         }
+    }
+
+    // O23: Geri alınamaz silme için onay — kapsam onayda açıkça yazılı
+    pendingClear?.let { action ->
+        AlertDialog(
+            onDismissRequest = { pendingClear = null },
+            title = { Text(action.title, fontWeight = FontWeight.Bold) },
+            text = { Text(action.message) },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingClear = null
+                    action.onConfirm()
+                }) { Text(action.label, color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingClear = null }) { Text("İptal") }
+            }
+        )
     }
 }
 
