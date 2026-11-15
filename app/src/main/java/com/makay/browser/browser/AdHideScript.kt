@@ -124,7 +124,10 @@ object AdHideScript {
     el.style.setProperty('visibility', 'hidden', 'important');
     el.style.setProperty('pointer-events', 'none', 'important');
     var wrap = el.closest('div, aside, section, li, article, figure');
-    if (wrap && wrap !== document.body && wrap.childElementCount <= 5) {
+    // 1b: Atalar kapsayıcıda <video> varsa GİZLENMEZ — sponsor şeridi silinirken
+    // oynatıcı container'ı da display:none olup video kayboluyordu.
+    if (wrap && wrap !== document.body && wrap.childElementCount <= 5 &&
+        !wrap.querySelector('video')) {
       wrap.setAttribute('data-makay-gamble', '1');
       wrap.style.setProperty('display', 'none', 'important');
     }
@@ -291,11 +294,12 @@ object AdHideScript {
     }
   }
 
-  // O16: Tam DOM taraması her 120 ms tik'te değil — 800 ms'de bir.
+  // O16: Tam DOM taraması her 120 ms tik'te değil — 2000 ms'de bir.
+  // 2: Klavye/jank şikayeti — yazarken DOM tarama yükü 800→2000 ms'e düşürüldü.
   var lastHeavySweep = 0;
   function heavySweep(force){
     var now = new Date().getTime();
-    if (!force && now - lastHeavySweep < 800) return;
+    if (!force && now - lastHeavySweep < 2000) return;
     lastHeavySweep = now;
     inject();
     collapseBlockedFrames();
@@ -325,7 +329,7 @@ object AdHideScript {
 
   function trySkip(){
     try {
-      // O16: ağır DOM taraması800 ms throttle ile (120 ms'de tam tarama jank/ısı/pil üretiyordu)
+      // O16: ağır DOM taraması 2000 ms throttle ile (120 ms'de tam tarama jank/ısı/pil üretiyordu)
       heavySweep(false);
       var adOn = adVisible();
       // O15: reklam yokken tıklama yapılmaz (önce tıklama, sonra kontrol vardı)

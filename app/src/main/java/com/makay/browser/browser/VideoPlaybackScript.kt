@@ -32,8 +32,15 @@ object VideoPlaybackScript {
   document.addEventListener('play', function(e){
     if (e.target && e.target.tagName === 'VIDEO') { bind(e.target); notify('play'); }
   }, true);
+  // 2: Her DOM değişiminde tam tarama + köprü bildirimi ana iş parçacığını
+  // kilitleyordu (klavye jank) — 300 ms debounce ile toplu tarama.
+  var moT = 0;
+  function scheduleScan(){
+    if (moT) return;
+    moT = setTimeout(function(){ moT = 0; scan(); }, 300);
+  }
   try {
-    new MutationObserver(scan).observe(document.documentElement,{childList:true,subtree:true});
+    new MutationObserver(scheduleScan).observe(document.documentElement,{childList:true,subtree:true});
   } catch(e) {}
   setInterval(scan, 2500);
 })();

@@ -591,6 +591,14 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         _webClearHistoryToken.value = System.currentTimeMillis()
     }
 
+    /** 1c: Geri tuşu açık popup'ı kapatsın — BrowserWebView bu jetonla onClose'u çağırır. */
+    private val _oauthDismissToken = MutableStateFlow(0L)
+    val oauthDismissToken: StateFlow<Long> = _oauthDismissToken.asStateFlow()
+
+    fun requestOauthPopupDismiss() {
+        _oauthDismissToken.value = System.currentTimeMillis()
+    }
+
     fun setVideoFullscreen(active: Boolean) {
         if (_videoFullscreen.value != active) _videoFullscreen.value = active
     }

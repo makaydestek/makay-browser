@@ -17,6 +17,7 @@ object VideoLazyPlayScript {
   if (api) { api.setDelay(DELAY_MS); return; }
 
   var timers = new WeakMap();
+  var dipTimers = new WeakMap();
   var allowed = new WeakSet();
   var watched = new WeakSet();
   var io = null;
@@ -31,6 +32,32 @@ object VideoLazyPlayScript {
   function pauseVideo(v){
     clearTimer(v);
     try { if (v && !v.paused) v.pause(); } catch (e) {}
+  }
+  function clearDip(v){
+    var t = dipTimers.get(v);
+    if (t) { clearTimeout(t); dipTimers.delete(v); }
+  }
+  // 3: Döndürme / sekme geçişinde viewport anlık küçüldüğü için IntersectionObserver
+  // oranı 0.65'in altına düşüyordu — hemen pause + allowed silmek, dönüşte DELAY_MS
+  // kadar (varsayılan 2 sn) duraklamaya yol açıyordu. Dip olayı gecikmeli ele alınır:
+  // 500 ms sonra hâlâ ekranda değilse duraklat; allowed SİLİNMEZ ki görünürlük
+  // geri geldiğinde armPlay anında oynatsın.
+  function dipPause(v){
+    if (dipTimers.has(v)) return;
+    dipTimers.set(v, setTimeout(function(){
+      dipTimers.delete(v);
+      var frac = 0;
+      try {
+        var r = v.getBoundingClientRect();
+        var w = r.width, h = r.height;
+        if (w > 0 && h > 0) {
+          var x = Math.max(0, Math.min(r.right, window.innerWidth) - Math.max(r.left, 0));
+          var y = Math.max(0, Math.min(r.bottom, window.innerHeight) - Math.max(r.top, 0));
+          frac = (x * y) / (w * h);
+        }
+      } catch (e) { return; }
+      if (frac < 0.6) pauseVideo(v);
+    }, 500));
   }
   function armPlay(v){
     if (!v || DELAY_MS <= 0) return;
@@ -58,8 +85,12 @@ object VideoLazyPlayScript {
       for (var i = 0; i < entries.length; i++) {
         var en = entries[i], v = en.target;
         if (!v || v.tagName !== 'VIDEO') continue;
-        if (en.isIntersecting && en.intersectionRatio >= 0.65) armPlay(v);
-        else { allowed.delete(v); pauseVideo(v); }
+        if (en.isIntersecting && en.intersectionRatio >= 0.65) {
+          clearDip(v);
+          armPlay(v);
+        } else {
+          dipPause(v);
+        }
       }
     }, { threshold: [0, 0.65] });
   } catch (e3) { io = null; }
@@ -73,6 +104,11 @@ object VideoLazyPlayScript {
         if (!v.muted && v.volume > 0) v.__makayUserUnmuted = true;
       }, true);
     } catch (eV) {}
+    // 3: Son oynatma zamanı — döndürme sonrası sitenin yeniden başlattığı
+    // programatik play() "yeni oynatma" sayılmayıp duraklatılmasın.
+    try {
+      v.addEventListener('playing', function(){ v.__makayPlayAt = Date.now(); }, true);
+    } catch (eP) {}
     try {
       v.setAttribute('preload', 'none');
       v.autoplay = false;
@@ -90,8 +126,14 @@ object VideoLazyPlayScript {
   document.addEventListener('play', function(ev){
     var v = ev.target;
     if (!v || v.tagName !== 'VIDEO') return;
+    if (DELAY_MS <= 0) return;
     if (allowed.has(v)) return;
     if (ev.isTrusted) { allowed.add(v); clearTimer(v); return; }
+    // 3: Kısa süre önce oynayan videonun (döndürme / sekme geçişi) yeniden
+    // başlatılması duraklatılmaz — 1-2 sn donma şikayeti bu koddan geliyordu.
+    if (v.__makayPlayAt && (Date.now() - v.__makayPlayAt) < 5000) {
+      allowed.add(v); clearTimer(v); return;
+    }
     try { v.pause(); } catch (e6) {}
   }, true);
 

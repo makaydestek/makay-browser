@@ -69,8 +69,14 @@ class AdBlockEngine(context: Context) {
         }.getOrNull()
         if (!pageHost.isNullOrBlank() && isSiteAllowed(pageHost)) return false
 
-        // Video VAST/IMA — Temel+
-        if (isVideoAdRequest(url, host)) {
+        // Video VAST/IMA — Temel+ (yalnız alt kaynakta yol kalıpları).
+        // Ana çerçevede yol kalıpları ("adformat=", "/pagead/" vb.) meşru bir
+        // sayfayı yanlışlıkla kesebiliyordu → boş 200 gövde = beyaz sayfa.
+        // Ana çerçevede yalnızca saf reklam kökü kesilir; o da tarayıcı
+        // tarafında engelleme sayfasıyla karşılanır (boş gövde değil).
+        if (isVideoAdRequest(url, host) &&
+            (!isMainFrame || matches(host, VIDEO_AD_HOSTS) || matches(host, AD_CORE))
+        ) {
             _adsBlocked.incrementAndGet()
             rememberBlocked(host)
             return true

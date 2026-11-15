@@ -457,6 +457,9 @@ fun BrowserApp(viewModel: BrowserViewModel) {
 
     fun handleBackLikeSamsung() {
         when {
+            // 1c: Popup (yeni pencere) açıkken geri — önce popup kapansın
+            // (engellenen navigasyonda beyaz popup tuzağı oluşuyordu)
+            ui.oauthOverlayVisible -> viewModel.requestOauthPopupDismiss()
             videoFullscreen -> viewModel.exitVideoFullscreen()
             // D30: Güncel değerler (bayat yakalama klavye açıkken sayfayı geri götürüyordu)
             imeVisibleNow || omniboxEditingNow -> {
@@ -490,7 +493,13 @@ fun BrowserApp(viewModel: BrowserViewModel) {
             )
             // Edge-to-edge pencerede IME insetini tüketip WebView görüntü alanını klavyenin
             // üstünde bırak. Android WebView odaklanan giriş alanını bu küçülen alanda kaydırır.
-            .then(if (!isTv && !hideBrowserChrome) Modifier.imePadding() else Modifier)
+            // 2: Adres çubuğu yazılırken WebView boyut değiştirmesin — klavye animasyonu
+            // boyunca her karede sayfa yeniden akışa giriyordu (jank). Sayfa içi giriş
+            // alanlarında görünür kalmak için imePadding korunur.
+            .then(
+                if (!isTv && !hideBrowserChrome && !omniboxEditingNow) Modifier.imePadding()
+                else Modifier
+            )
     ) {
         Column(Modifier.fillMaxSize()) {
             if (!hideBrowserChrome) {

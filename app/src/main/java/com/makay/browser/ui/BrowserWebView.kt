@@ -11,10 +11,12 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Message
+import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import java.io.ByteArrayInputStream
 import java.io.InputStream
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
@@ -60,6 +62,21 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * Ana çerçeve engellemesi için ara sayfa: boş gövde (beyaz sayfa) yerine
+ * kullanıcının anlayabileceği + geri dönebileceği bir sayfa.
+ */
+private val MAIN_FRAME_BLOCKED_HTML = """
+<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Reklam engellendi</title></head>
+<body style="margin:0;padding:32px 20px;background:#111;color:#e8eaed;font-family:system-ui,sans-serif;text-align:center">
+<h2 style="font-size:19px;margin:48px 0 12px;font-weight:600">Reklam adresi engellendi</h2>
+<p style="font-size:14px;line-height:1.6;color:#9aa0a6">Bu sayfa bir reklam veya bahis yönlendirmesi olduğu için açılmadı.</p>
+<p style="margin-top:28px"><a href="#" onclick="history.back();return false" style="color:#8ab4f8;font-size:15px;text-decoration:none">&larr; Geri dön</a></p>
+</body></html>
+""".trimIndent()
 
 /**
  * Sekme başına WebView havuzu: aktif sekme görünür, diğerleri bellekte GONE.
@@ -483,6 +500,9 @@ fun BrowserWebView(
                                 // Sponsor video / banner CTA'sı yeni pencere açıyorsa kes
                                 if (viewModel.isGamblingAdUrl(u)) {
                                     viewModel.reportGamblingAdBlocked()
+                                    // 1c: Engellenen navigasyonla baş başa beyaz popup
+                                    // tuzağı oluşuyordu — popup kapatılsın, site yerinde kalsın.
+                                    finishOauth(callbackUrl = null, fromUserCancel = true)
                                     return true
                                 }
                                 if (BrowserOauthFlow.isAuthOrAccountUrl(u)) {
@@ -628,6 +648,16 @@ fun BrowserWebView(
                 ): WebResourceResponse? {
                     val u = request?.url?.toString() ?: return null
                     if (viewModel.shouldBlockRequest(u, request.isForMainFrame, currentPageUrl.get())) {
+                        if (request.isForMainFrame) {
+                            // Ana çerçeve engeli: boş 200 gövde beyaz sayfaya yol
+                            // açıyordu — engelleme sayfası + log (tetikleyici tanınsın).
+                            Log.d("MakayBlock", "main-frame blocked: $u")
+                            return WebResourceResponse(
+                                "text/html",
+                                "utf-8",
+                                ByteArrayInputStream(MAIN_FRAME_BLOCKED_HTML.toByteArray(Charsets.UTF_8))
+                            )
+                        }
                         // Her engellemede yeni boş dizi ayırma → GC / kaydırma jank
                         return WebResourceResponse("text/plain", "utf-8", EmptyBodyStream())
                     }
@@ -920,6 +950,20 @@ fun BrowserWebView(
         pool.all().forEach { w -> runCatching { w.clearHistory() } }
     }
 
+    // 1c: Geri tuşu açık popup'ı kapatsın — engellenen navigasyonda beyaz
+    // popup tuzağı oluşuyordu; X düğmesiyle aynı finishOauth akışı çalışır.
+    val oauthDismissToken by viewModel.oauthDismissToken.collectAsState()
+    LaunchedEffect(oauthDismissToken) {
+        if (oauthDismissToken == 0L) return@LaunchedEffect
+        val onClose = holder.popupOnClose
+        if (onClose != null) {
+            onClose()
+        } else if (holder.popupWebView != null) {
+            holder.dismissOauthPopup()
+            viewModel.setOauthOverlayVisible(false)
+        }
+    }
+
     LaunchedEffect(pendingNav, pendingNavToken, tabId) {
         val nav = pendingNav ?: return@LaunchedEffect
         val wv = pool.get(tabId) ?: return@LaunchedEffect
@@ -989,6 +1033,8 @@ private class WebViewChromeBridge {
     var geoOrigin: String? = null
     var popupHost: FrameLayout? = null
     var popupWebView: WebView? = null
+    /** 1c: Geri tuşu popup'ı X düğmesi gibi kapatabilsin (finishOauth akışı). */
+    var popupOnClose: (() -> Unit)? = null
     var fullscreenController: VideoFullscreenController? = null
     @Volatile var blockPopups: Boolean = true
     /** Google SSO öncesi site URL'si — tamamlanamazsa geri dönüş */
@@ -1097,11 +1143,13 @@ private class WebViewChromeBridge {
         host.elevation = 32f
         host.bringToFront()
         popupWebView = popup
+        popupOnClose = onClose
     }
 
     fun dismissOauthPopup() {
         val popup = popupWebView
         popupWebView = null
+        popupOnClose = null
         runCatching {
             popup?.stopLoading()
             (popup?.parent as? ViewGroup)?.removeView(popup)
