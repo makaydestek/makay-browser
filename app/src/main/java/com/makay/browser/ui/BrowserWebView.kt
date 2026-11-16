@@ -615,6 +615,14 @@ fun BrowserWebView(
                     request: WebResourceRequest?
                 ): Boolean {
                     val raw = request?.url?.toString().orEmpty()
+                    // Sayfa içindeki reklam yönlendirmeleri (özellikle video üstü
+                    // sponsor katmanları) ana çerçeveye geçebilir; alt kaynak engeli
+                    // bunları yakalayamaz. Adres çubuğundan açılan bilinçli gezinme
+                    // bu callback'e düşmediğinden kullanıcı isteği etkilenmez.
+                    if (request?.isForMainFrame == true && viewModel.isGamblingAdUrl(raw)) {
+                        viewModel.reportGamblingAdBlocked()
+                        return true
+                    }
                     if (handleNonHttpUrl(ctx, view, raw)) return true
                     if (raw.startsWith("http", true) || raw.startsWith("about:", true) ||
                         raw.startsWith("data:", true) || raw.startsWith("blob:", true)

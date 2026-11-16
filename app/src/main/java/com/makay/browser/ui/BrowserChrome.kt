@@ -171,7 +171,9 @@ internal fun TopAddressBar(
     val showEditor = !isTv || tvArmed
 
     fun beginEditSelectAll() {
-        val full = pageUrl.ifBlank { uiAddress }
+        // Adres çubuğunda kullanıcıya gösterilen biçimi düzenle (şema ve www gizli).
+        // Böylece dokununca alan görünür adresi seçer; Chrome/Samsung davranışıyla uyumludur.
+        val full = if (pageUrl.isNotBlank()) UrlUtils.displayForOmnibox(pageUrl) else uiAddress
         editing = true
         editStartText = full
         onAddress(full)
