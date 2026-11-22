@@ -241,12 +241,6 @@ object AdHideScript {
     } catch (e) {}
   }
   inject();
-  collapseBlockedFrames();
-  hideGamblingBanners();
-  hideGamblingVideoOverlays();
-  document.addEventListener('DOMContentLoaded', function(){
-    inject(); collapseBlockedFrames(); hideGamblingBanners(); hideGamblingVideoOverlays();
-  }, {once:true});
 
   var SKIP_SEL = [
     '.ytp-ad-skip-button','.ytp-ad-skip-button-modern','.ytp-skip-ad-button',
@@ -330,11 +324,13 @@ object AdHideScript {
   // Bazı siteler bahis sponsorunu IMA/VAST sınıfı eklemeden ana video
   // oynatıcısında gösteriyor. Oynatıcıya bitişik, kısa ve bahis markası içeren
   // sponsor katmanını reklam olarak tanı; sayfanın genel metnini tarama.
-  function gamblingVideoAdVisible(){
+  function findGamblingAdVideo(){
     try {
       var vids = document.querySelectorAll('video');
       for (var i = 0; i < vids.length; i++) {
         var v = vids[i];
+        if (v.paused || v.ended || !rendered(v)) continue;
+        if (GAMBLING_HREF.test(v.currentSrc || v.src || '')) return v;
         var p = v.parentElement;
         for (var d = 0; p && d < 4; d++, p = p.parentElement) {
           if (p === document.body || p === document.documentElement) break;
@@ -344,60 +340,48 @@ object AdHideScript {
             if (el === p || el.contains(v) || !rendered(el)) continue;
             var label = ((el.getAttribute('aria-label') || '') + ' ' +
               (el.getAttribute('title') || '') + ' ' +
-              (el.textContent || '')).slice(0, 400);
+              (el.textContent || ''));
             if (label.length > 400 || !GAMBLING_TEXT.test(label)) continue;
-            if (/reklam|advert|sponsor|promo|bonus|casino|bahis|iddaa/i.test(label)) return true;
+            var position = window.getComputedStyle(el).position;
+            if (position !== 'absolute' && position !== 'fixed') continue;
+            var overlay = el.getBoundingClientRect();
+            var video = v.getBoundingClientRect();
+            if (overlay.left < video.right && overlay.right > video.left &&
+                overlay.top < video.bottom && overlay.bottom > video.top) return v;
           }
         }
       }
     } catch (e) {}
-    return false;
+    return null;
   }
 
+  var accelerated = null;
   function trySkip(){
     try {
-      // O16: ağır DOM taraması 2000 ms throttle ile (120 ms'de tam tarama jank/ısı/pil üretiyordu)
-      heavySweep(false);
-      var adOn = adVisible() || gamblingVideoAdVisible();
-      // O15: reklam yokken tıklama yapılmaz (önce tıklama, sonra kontrol vardı)
-      clickSkip(adOn);
-
-      if (!adOn) {
-        var anyVid = document.querySelector('video');
-        // D12: Yalnız bizim reklam hızımız (16x) geri alınır — kullanıcının
-        // meşru 2,5x/3x oynatma hızı 1'e çekilmez; varsa reklam öncesi hıza döner.
-        if (anyVid) {
-          try {
-            if (anyVid.playbackRate >= 8) {
-              var savedRate = anyVid.__makayRateSaved;
-              anyVid.playbackRate =
-                (typeof savedRate === 'number' && savedRate > 0 && savedRate < 8) ? savedRate : 1;
-              anyVid.__makayRateSaved = null;
-            }
-          } catch(e){}
-        }
-        return;
+      var standardAd = adVisible();
+      var v = standardAd ? document.querySelector(
+        '.ima-ad-container video,.vjs-ad-playing video,.jw-flag-ads video,' +
+        '.ad-showing video,.ad-interrupting video,.ad-playing video,[data-ad-playing="true"] video'
+      ) : null;
+      v = v || findGamblingAdVideo();
+      if (accelerated && (accelerated.video !== v || accelerated.source !== v.currentSrc)) {
+        if (accelerated.video.playbackRate === 16) accelerated.video.playbackRate = accelerated.rate;
+        accelerated = null;
       }
-      // Prefer a video inside a player that explicitly reports an ad. The
-      // YouTube player reuses its main video element for both ads and content.
-      var v = document.querySelector('.ima-ad-container video') ||
-              document.querySelector('.vjs-ad-playing video') ||
-              document.querySelector('.jw-flag-ads video') ||
-              document.querySelector('video.html5-main-video') ||
-              document.querySelector('.html5-video-container video') ||
-              document.querySelector('video');
-      if (!v) return;
-      try { v.muted = true; } catch(e){}
+      var source = v ? v.currentSrc : null;
+      clickSkip(false);
+      heavySweep(false);
+      if (!v || !v.isConnected || v.currentSrc !== source) return;
       if (v.duration && isFinite(v.duration) && v.duration > 0 && v.duration < 180) {
         try {
           if (v.currentTime < v.duration - 0.15) v.currentTime = Math.max(0, v.duration - 0.05);
         } catch(e){}
       }
       try {
-        // D12: Reklam hızına geçmeden önce kullanıcının hızını sakla
-        if (v.playbackRate < 8) {
-          if (v.__makayRateSaved == null) v.__makayRateSaved = v.playbackRate;
+        if (!accelerated && !v.paused && !v.ended && v.playbackRate < 8) {
+          var rate = v.playbackRate;
           v.playbackRate = 16;
+          accelerated = {video: v, source: v.currentSrc, rate: rate};
         }
       } catch(e){}
     } catch(e){}
