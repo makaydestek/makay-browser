@@ -2,6 +2,7 @@
 <data-extraction-rules>
     <!-- D17: makay_browser.db (+wal/shm) yedek ve cihaz aktarımı dışında -->
     <cloud-backup>
+        <exclude domain="root" path="app_webview" />
         <exclude domain="sharedpref" path="makay_password_vault.xml" />
         <exclude domain="sharedpref" path="makay_wg_secure.xml" />
         <exclude domain="sharedpref" path="makay_secret_secure.xml" />
@@ -13,6 +14,7 @@
         <exclude domain="database" path="makay_browser.db-shm" />
     </cloud-backup>
     <device-transfer>
+        <exclude domain="root" path="app_webview" />
         <exclude domain="sharedpref" path="makay_password_vault.xml" />
         <exclude domain="sharedpref" path="makay_wg_secure.xml" />
         <exclude domain="sharedpref" path="makay_secret_secure.xml" />

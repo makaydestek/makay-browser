@@ -1,19 +1,35 @@
 package com.makay.browser.password
 
 import android.content.Context
-import android.net.Uri
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.makay.browser.data.SecurePrefsFactory
 import java.util.UUID
+import java.net.URI
+import java.util.Locale
+
+internal fun passwordOrigin(url: String): String? = runCatching {
+    val uri = URI(url)
+    if (!uri.scheme.equals("https", ignoreCase = true) || uri.rawUserInfo != null) return null
+    val host = uri.host?.lowercase(Locale.ROOT) ?: return null
+    val port = uri.port
+    if (port < -1 || port == 0 || port > 65535) return null
+    "https://$host" + if (port == -1 || port == 443) "" else ":$port"
+}.getOrNull()
 
 data class SavedCredential(
     val id: String = UUID.randomUUID().toString(),
     val host: String,
     val username: String,
     val password: String,
-    val updatedAt: Long = System.currentTimeMillis()
-)
+    val updatedAt: Long = System.currentTimeMillis(),
+    val origin: String? = null
+) {
+    internal fun matchesUrl(url: String): Boolean {
+        val pageOrigin = passwordOrigin(url) ?: return false
+        return pageOrigin == passwordOrigin(origin ?: "https://$host")
+    }
+}
 
 /**
  * Cihaz içi şifre yöneticisi — Android Keystore + EncryptedSharedPreferences.
@@ -60,22 +76,18 @@ class PasswordVault private constructor(context: Context) {
         runCatching { prefs.getString(BACKUP_KEY, null) }.getOrNull()?.takeIf { it.isNotBlank() }
 
     fun findForUrl(url: String): List<SavedCredential> {
-        val host = runCatching { Uri.parse(url).host?.lowercase()?.removePrefix("www.") }
-            .getOrNull() ?: return emptyList()
-        return listAll().filter {
-            val h = it.host.lowercase().removePrefix("www.")
-            host == h || host.endsWith(".$h") || h.endsWith(".$host")
-        }
+        return listAll().filter { it.matchesUrl(url) }
     }
 
     fun upsert(cred: SavedCredential) {
         runCatching {
-            val host = cred.host.lowercase().removePrefix("www.").trim()
+            val host = cred.host.lowercase(Locale.ROOT).trim()
             val cleaned = cred.copy(host = host, username = cred.username.trim())
             val next = load().entries
                 .filterNot {
                     it.id == cleaned.id ||
-                        (it.host == cleaned.host && it.username.equals(cleaned.username, true))
+                        (it.matchesUrl(cleaned.origin ?: "https://$host") &&
+                            it.username.equals(cleaned.username, true))
                 }
                 .toMutableList()
             next.add(cleaned)

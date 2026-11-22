@@ -39,8 +39,6 @@ class MakayJsBridge(
     /** O13: Köprü kurulduğu sekmenin kimliği — olay yalnız aktif sekme için işlenir. */
     private val tabId: String = ""
 ) {
-    @Volatile var pageOrigin: String = ""
-
     private fun isActiveTab(): Boolean =
         tabId.isEmpty() || tabId == viewModel.ui.value.activeTabId
 
@@ -68,17 +66,6 @@ class MakayJsBridge(
         viewModel.notifyCssFsRestored()
     }
 
-    @JavascriptInterface
-    fun onPasswordFocus() {
-        if (!viewModel.acceptsPasswordBridge()) return
-        viewModel.onPasswordFieldFocused()
-    }
-
-    @JavascriptInterface
-    fun onLogin(json: String?) {
-        if (!viewModel.acceptsPasswordBridge()) return
-        if (!json.isNullOrBlank()) viewModel.onLoginCaptured(json, pageOrigin)
-    }
 }
 
 object PageBridgeScript {
@@ -133,41 +120,28 @@ object PageBridgeScript {
         if (!root || !root.querySelector) return null;
         return root.querySelector('input[type=email],input[type=text],input[name*=user i],input[name*=mail i],input[name*=login i],input[autocomplete=username],input[autocomplete=email]');
       }
-      function makayGrab(form){
-        var scope = form && form.querySelector ? form : document;
+      function makayGrab(form, submitter){
+        if (!form || form.tagName !== 'FORM') return;
+        var scope = form;
+        try {
+          var action = submitter && submitter.hasAttribute('formaction') ? submitter.formAction : form.action;
+          if (new URL(action, location.href).origin !== location.origin) return;
+        } catch (e) { return; }
         var p = scope.querySelector('input[type=password]');
         if (!p || !p.value) return;
-        var u = makayFindUser(scope) || makayFindUser(document);
+        var u = makayFindUser(scope);
         try {
-          MakayBridge.onLogin(JSON.stringify({u: u ? u.value : '', p: p.value}));
+          MakayPasswordBridge.postMessage(JSON.stringify({u: u ? u.value : '', p: p.value}));
         } catch (e) {}
       }
-      function makayGrabActivePassword(){
-        var list = document.querySelectorAll('input[type=password]');
-        for (var i=0;i<list.length;i++){
-          var p = list[i];
-          if (!p || !p.value) continue;
-          var form = p.form || p.closest('form') || document;
-          makayGrab(form);
-          return;
-        }
-      }
-      document.addEventListener('submit', function(e){ makayGrab(e.target); }, true);
+      document.addEventListener('submit', function(e){
+        if (e.isTrusted) makayGrab(e.target, e.submitter);
+      }, true);
       document.addEventListener('focusin', function(e){
         var t = e.target;
-        if (t && t.type === 'password') {
-          try { MakayBridge.onPasswordFocus(); } catch (err) {}
+        if (e.isTrusted && t && t.type === 'password') {
+          try { MakayPasswordBridge.postMessage('focus'); } catch (err) {}
         }
       }, true);
-      document.addEventListener('click', function(e){
-        var t = e.target;
-        if (!t || !t.closest) return;
-        var btn = t.closest('button,input[type=submit],[type=submit], [role=button]');
-        if (!btn) return;
-        var form = btn.form || btn.closest('form');
-        if (form) makayGrab(form);
-        else makayGrabActivePassword();
-      }, true);
-      window.addEventListener('pagehide', function(){ makayGrabActivePassword(); }, true);
     """
 }

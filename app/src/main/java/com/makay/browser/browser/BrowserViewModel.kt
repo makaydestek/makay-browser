@@ -27,6 +27,7 @@ import com.makay.browser.data.db.SavedPageEntity
 import com.makay.browser.data.db.TabGroupEntity
 import com.makay.browser.password.PasswordVault
 import com.makay.browser.password.SavedCredential
+import com.makay.browser.password.passwordOrigin
 import com.makay.browser.ui.theme.ThemeMode
 import com.makay.browser.ui.VideoPlayerActivity
 import com.makay.browser.vpn.WireGuardManager
@@ -70,7 +71,8 @@ data class PasswordOffer(
 data class PasswordSaveOffer(
     val host: String,
     val username: String,
-    val password: String
+    val password: String,
+    val origin: String
 )
 
 data class LinkContext(
@@ -643,17 +645,9 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * D24: Şifre teklifi/doldurma/kayıt yalnız GÜVENLİ kökenlerde —
-     * `http://` sayfalarda (localhost cleartext hariç) parola işlemi yapılmaz.
+     * Parola işlemleri yalnız geçerli HTTPS kaynaklarında yapılır.
      */
-    private fun isSecurePasswordOrigin(url: String): Boolean {
-        if (!UrlUtils.isHttp(url)) return false
-        val u = runCatching { Uri.parse(url) }.getOrNull() ?: return false
-        if (u.scheme.equals("https", true)) return true
-        val host = u.host?.lowercase(Locale.US) ?: return false
-        // Yalnızca localhost cleartext'e izin veriliyor (network_security_config)
-        return host == "localhost" || host.endsWith(".localhost") ||
-            host == "127.0.0.1" || host == "::1" || host == "[::1]" || host == "0.0.0.0"
-    }
+    private fun isSecurePasswordOrigin(url: String): Boolean = passwordOrigin(url) != null
 
     fun onPasswordFieldFocused() {
         if (_ui.value.secretMode) return
@@ -661,30 +655,23 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         offerPasswordsIfAny()
     }
 
-    fun onLoginCaptured(json: String, bridgeOrigin: String? = null) {
-        if (_ui.value.secretMode) return
-        if (!prefs.savePasswords.value) return
+    fun onLoginCaptured(json: String, bridgeOrigin: String) {
+        if (!acceptsPasswordBridge() || json.length > 16_384) return
         val page = activeTab()?.url.orEmpty()
-        // D24: http kökeninde parola kaydı önerilmez (kökende çalınabilir)
-        if (!isSecurePasswordOrigin(page)) return
-        val pageHost = Uri.parse(page).host?.lowercase(Locale.US)?.removePrefix("www.") ?: return
-        if (!bridgeOrigin.isNullOrBlank()) {
-            val originHost = runCatching { Uri.parse(bridgeOrigin).host?.lowercase(Locale.US)?.removePrefix("www.") }
-                .getOrNull()
-            if (originHost != null && originHost != pageHost) return
-        }
+        val origin = passwordOrigin(page) ?: return
+        if (origin != bridgeOrigin) return
         val obj = runCatching { JSONObject(json) }.getOrNull() ?: return
         val user = obj.optString("u").trim()
         val pass = obj.optString("p")
         if (pass.isEmpty()) return
-        val host = UrlUtils.displayHost(page).ifBlank { return }
+        val host = Uri.parse(origin).encodedAuthority ?: return
         val already = passwordVault.findForUrl(page).any {
             it.username.equals(user, true) && it.password == pass
         }
         if (already) return
         val current = _ui.value.passwordSave
-        if (current != null && current.host == host && current.username == user && current.password == pass) return
-        _ui.update { it.copy(passwordSave = PasswordSaveOffer(host, user, pass), passwordOffer = null) }
+        if (current != null && current.origin == origin && current.username == user && current.password == pass) return
+        _ui.update { it.copy(passwordSave = PasswordSaveOffer(host, user, pass, origin), passwordOffer = null) }
     }
 
     fun acceptsPasswordBridge(): Boolean {
@@ -703,11 +690,11 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun confirmPasswordSave() {
         val offer = _ui.value.passwordSave ?: return
         _ui.update { it.copy(passwordSave = null) }
-        savePassword(offer.host, offer.username, offer.password)
+        savePassword(offer.host, offer.username, offer.password, offer.origin)
     }
 
     fun offerPasswordsIfAny() {
-        if (_ui.value.secretMode) return
+        if (_ui.value.secretMode || !prefs.savePasswords.value) return
         // D24: http kökeninde kayıtlı şifreler teklif edilmez
         if (!isSecurePasswordOrigin(activeTab()?.url.orEmpty())) return
         val list = credentialsForActivePage()
@@ -719,17 +706,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         // O19: Doldurma anında host yeniden doğrulanır — open-redirect ile
         // başka bir sayfaya kayıtlı şifre enjekte edilemesin.
         val page = activeTab()?.url.orEmpty()
-        // D24: Güvenli olmayan (http) kökenlerde şifre doldurulmaz
-        if (!isSecurePasswordOrigin(page)) {
-            snack("Bu sayfa güvenli değil (http) — şifre doldurulmadı")
-            _ui.update { it.copy(passwordOffer = null) }
-            return
-        }
-        val pageHost = runCatching {
-            Uri.parse(page).host?.lowercase(Locale.US)?.removePrefix("www.")
-        }.getOrNull().orEmpty()
-        val targetHost = cred.host.lowercase(Locale.US).removePrefix("www.")
-        if (pageHost != targetHost && !pageHost.endsWith(".$targetHost")) {
+        val origin = passwordOrigin(page)
+        if (_ui.value.secretMode || !prefs.savePasswords.value || origin == null || !cred.matchesUrl(page)) {
             snack("Şifre bu sayfaya doldurulamıyor (site eşleşmiyor)")
             _ui.update { it.copy(passwordOffer = null) }
             return
@@ -738,6 +716,15 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         val passLit = JSONObject.quote(cred.password)
         val js = """
             (function(){
+              if (window !== window.top || location.origin !== ${JSONObject.quote(origin)}) return 'blocked';
+              var p=document.querySelector('input[type=password]');
+              if (!p) return 'none';
+              var form = p.form;
+              if (form && new URL(form.action, location.href).origin !== location.origin) return 'blocked';
+              if (form && Array.prototype.some.call(document.querySelectorAll('[formaction]'), function(control){
+                return control.form === form && new URL(control.formAction, location.href).origin !== location.origin;
+              })) return 'blocked';
+              var scope = form || document;
               var user = $userLit;
               var pass = $passLit;
               function setVal(el, v){
@@ -747,8 +734,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 el.dispatchEvent(new Event('input',{bubbles:true}));
                 el.dispatchEvent(new Event('change',{bubbles:true}));
               }
-              var u=document.querySelector('input[type=email],input[type=text],input[name*=user i],input[name*=mail i],input[autocomplete=username]');
-              var p=document.querySelector('input[type=password]');
+              var u=scope.querySelector('input[type=email],input[type=text],input[name*=user i],input[name*=mail i],input[autocomplete=username]');
               setVal(u, user);
               setVal(p, pass);
               return (u||p) ? 'ok' : 'none';
@@ -774,13 +760,13 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         _passwords.value = passwordVault.listAll()
     }
 
-    fun savePassword(host: String, username: String, password: String) {
+    fun savePassword(host: String, username: String, password: String, origin: String? = null) {
         if (host.isBlank() || password.isBlank()) {
             snack("Host ve şifre gerekli")
             return
         }
         passwordVault.upsert(
-            SavedCredential(host = host, username = username, password = password)
+            SavedCredential(host = host, username = username, password = password, origin = origin)
         )
         refreshPasswords()
         snack("Şifre cihazda şifreli kaydedildi")

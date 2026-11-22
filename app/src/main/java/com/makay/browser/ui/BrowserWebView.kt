@@ -1,5 +1,9 @@
 package com.makay.browser.ui
 
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import com.makay.browser.password.passwordOrigin
+
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
@@ -261,6 +265,24 @@ fun BrowserWebView(
             CookieManager.getInstance().setAcceptCookie(true)
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, allowThirdPartyCookies(viewModel))
             addJavascriptInterface(bridge, "MakayBridge")
+            val passwordMessagesSupported = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
+            if (passwordMessagesSupported) {
+                WebViewCompat.addWebMessageListener(this, "MakayPasswordBridge", setOf("*")) {
+                    sender, message, sourceOrigin, isMainFrame, _ ->
+                    if (isMainFrame && viewModel.ui.value.activeTabId == tab &&
+                        viewModel.acceptsPasswordBridge()
+                    ) {
+                        val origin = passwordOrigin(sourceOrigin.toString())
+                        if (origin != null && origin == passwordOrigin(sender.url.orEmpty()) &&
+                            origin == passwordOrigin(viewModel.activeTab()?.url.orEmpty())
+                        ) {
+                            val data = runCatching { message.data }.getOrNull()
+                            if (data == "focus") viewModel.onPasswordFieldFocused()
+                            else if (!data.isNullOrBlank()) viewModel.onLoginCaptured(data, origin)
+                        }
+                    }
+                }
+            }
             applyUa(desktopMode, defaultUa)
             // FAB için native kaydırma — JS→Kotlin köprüsü YOK (Samsung yolu)
             setOnScrollChangeListener { _, _, scrollY, _, _ ->
@@ -659,7 +681,6 @@ fun BrowserWebView(
                         if (request.isForMainFrame) {
                             // Ana çerçeve engeli: boş 200 gövde beyaz sayfaya yol
                             // açıyordu — engelleme sayfası + log (tetikleyici tanınsın).
-                            Log.d("MakayBlock", "main-frame blocked: $u")
                             return WebResourceResponse(
                                 "text/html",
                                 "utf-8",
@@ -684,7 +705,6 @@ fun BrowserWebView(
                 override fun onPageStarted(view: WebView?, pageUrl: String?, favicon: Bitmap?) {
                     val u = pageUrl.orEmpty()
                     currentPageUrl.set(u)
-                    bridge.pageOrigin = u
                     // FedCM erken; lazy-video yalnızca sayfa bitince (kaydırma jank'ı olmasın)
                     view?.evaluateJavascript(PageBridgeScript.ssoAssist(), null)
                     if (viewModel.ui.value.activeTabId != tab) {
@@ -715,7 +735,6 @@ fun BrowserWebView(
 
                 override fun onPageFinished(view: WebView?, pageUrl: String?) {
                     applySubscriptionFilters(view, pageUrl)
-                    bridge.pageOrigin = pageUrl.orEmpty()
                     val finishedUrl = pageUrl.orEmpty()
                     if (isAuthOrAccountUrl(finishedUrl)) {
                         CookieManager.getInstance().flush()
@@ -747,7 +766,7 @@ fun BrowserWebView(
                         canForward = view?.canGoForward() == true
                     )
                     viewModel.onSiteCertificate(view?.certificate.toSiteInfo())
-                    val capture = viewModel.acceptsPasswordBridge()
+                    val capture = passwordMessagesSupported && viewModel.acceptsPasswordBridge()
                     val delayMs = viewModel.prefs.videoAutoplayDelaySec.value.coerceIn(0, 5) * 1000
                     val adHide = viewModel.prefs.adBlock.value &&
                         !viewModel.activeSiteAdBlockingDisabled()
