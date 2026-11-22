@@ -21,8 +21,7 @@ class AdBlockEngine(context: Context) {
 
     fun refreshSubscriptions() = subscriptions.refresh()
 
-    fun subscriptionCosmeticScript(url: String, level: TrackingProtection): String? {
-        if (level != TrackingProtection.BALANCED && level != TrackingProtection.STRICT) return null
+    fun subscriptionCosmeticScript(url: String): String? {
         val uri = Uri.parse(url)
         if (uri.scheme !in setOf("http", "https")) return null
         val host = uri.host?.lowercase() ?: return null
@@ -61,24 +60,30 @@ class AdBlockEngine(context: Context) {
         }
     }
 
-    /**
-     * Temel: çekirdek reklam ağları + video + bahis.
-     * Dengeli: yerleşik listenin tamamı + yol kalıpları.
-     * Sıkı: dengeli + parmak izi / oturum kaydı alan adları.
-     */
     fun shouldBlock(
         url: String,
+        adsEnabled: Boolean,
         level: TrackingProtection,
         isMainFrame: Boolean = false,
         pageUrl: String? = null
     ): Boolean {
-        if (level == TrackingProtection.OFF) return false
+        if (!adsEnabled && level == TrackingProtection.OFF) return false
         val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
         val host = uri.host?.lowercase() ?: return false
         if (isAllowlisted(host)) return false
         val pageHost = if (isMainFrame) host else runCatching {
             pageUrl?.let { Uri.parse(it).host?.lowercase() }
         }.getOrNull()
+        val analytics = matches(host, ANALYTICS)
+        val strictTracker = matches(host, STRICT_EXTRA)
+        if ((analytics && level != TrackingProtection.OFF) ||
+            (strictTracker && level == TrackingProtection.STRICT)
+        ) {
+            _trackersBlocked.incrementAndGet()
+            rememberBlocked(host)
+            return true
+        }
+        if (!adsEnabled || analytics || strictTracker) return false
         if (!pageHost.isNullOrBlank() && isSiteAllowed(pageHost)) return false
 
         // Video VAST/IMA — Temel+ (yalnız alt kaynakta yol kalıpları).
@@ -100,37 +105,19 @@ class AdBlockEngine(context: Context) {
             return true
         }
         // EasyList tarzı yol kalıpları — yalnızca alt kaynak (ana belgeyi bozma)
-        if (!isMainFrame && level != TrackingProtection.BASIC && isPathAdRequest(url)) {
+        if (!isMainFrame && isPathAdRequest(url)) {
             _adsBlocked.incrementAndGet()
             rememberBlocked(host)
             return true
         }
-        if (!isMainFrame && level != TrackingProtection.BASIC && subscriptions.blocks(host)) {
+        if (!isMainFrame && subscriptions.blocks(host)) {
             _adsBlocked.incrementAndGet()
             rememberBlocked(host)
             return true
         }
 
-        val hit = when (level) {
-            TrackingProtection.OFF -> false
-            TrackingProtection.BASIC ->
-                matches(host, AD_CORE) || matches(host, VIDEO_AD_HOSTS)
-            TrackingProtection.BALANCED ->
-                matches(host, blockedHosts) || matches(host, VIDEO_AD_HOSTS)
-            TrackingProtection.STRICT ->
-                matches(host, blockedHosts) || matches(host, VIDEO_AD_HOSTS) ||
-                    matches(host, STRICT_EXTRA)
-        }
-        if (!hit) return false
-        // Ana çerçevede yalnızca saf reklam / izleyici köklerini kes
-        // (içerik sitesi yanlışlıkla listede olsa bile gezinmeyi bozma)
-        if (isMainFrame && !isPureAdOrTrackerHost(host)) return false
-
-        if (matches(host, ANALYTICS) || matches(host, STRICT_EXTRA)) {
-            _trackersBlocked.incrementAndGet()
-        } else {
-            _adsBlocked.incrementAndGet()
-        }
+        if (!matches(host, AD_CORE) && (isMainFrame || !matches(host, blockedHosts))) return false
+        _adsBlocked.incrementAndGet()
         rememberBlocked(host)
         return true
     }
@@ -165,13 +152,6 @@ class AdBlockEngine(context: Context) {
     private fun normalizeHost(host: String): String = host.trim().lowercase()
         .removePrefix("https://").removePrefix("http://").substringBefore('/')
         .removePrefix("www.").trimEnd('.')
-
-    private fun isPureAdOrTrackerHost(host: String): Boolean =
-        matches(host, AD_CORE) ||
-            matches(host, VIDEO_AD_HOSTS) ||
-            matches(host, ANALYTICS) ||
-            matches(host, GAMBLING_AFFILIATE_CORE) ||
-            matches(host, STRICT_EXTRA)
 
     private fun isVideoAdRequest(url: String, host: String): Boolean {
         if (matches(host, VIDEO_AD_HOSTS)) return true
@@ -358,9 +338,7 @@ class AdBlockEngine(context: Context) {
             "/adsystem/", "amazon-adsystem",
             "googlesyndication.com/pagead",
             "doubleclick.net/pagead",
-            // 2026-11: sunucu tarafı reklam ekleme (SSAI) / ad pod işaretleri
-            "/ssai/", "ssai=", "adpod", "ad-pod", "ad_pod",
-            "correlator=", "cust_params=", "output=vast", "output=vmap",
+            "output=vast", "output=vmap",
             "ima_sdk", "google_ima", "ad_rule=", "adschedule",
             "videoplayback?ad", "&adformat=", "ad_type=preroll",
             "ad_type=midroll", "ad_type=overlay"

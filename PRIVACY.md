@@ -38,7 +38,8 @@
 - Güncelleme APK: SHA-256 + paket adı + imza doğrulama  
 - HTTPS varsayılan; SSL hatalarında bağlantı iptal  
 - Korumalı tarama (zararlı host kalıpları)  
-- Reklam / izleyici engelleme (yerleşik kurallar ve Dengeli/Sıkı modda otomatik güncellenen EasyList ile AdGuard Türkçe listeleri). Liste indirmelerine gezilen sayfanın adresi eklenmez.  
+- Reklam engelleme, yerleşik kuralları ve reklam engelleme açıkken otomatik güncellenen EasyList ile AdGuard Türkçe listelerini kullanır. Liste indirmelerine gezilen sayfanın adresi eklenmez.
+- Akıllı izleme engelleme ayrı ayarlanır. Dengeli ve Sıkı modlar bilinen izleyicileri ve takip parametrelerini filtreler. Sıkı mod ayrıca üçüncü taraf çerezlerini ve HTTPS sayfalarındaki HTTP kaynaklarını sınırlar.
 - Gizli mod: geçmiş diske yazılmaz; isteğe bağlı PIN / biyometrik  
 
 ## Üçüncü taraf

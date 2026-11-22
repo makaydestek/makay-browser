@@ -100,6 +100,7 @@ internal fun SettingsSheet(
     quickAccessHome: Boolean,
     bookmarkBar: Boolean,
     trackingProtection: TrackingProtection,
+    adBlocking: Boolean,
     safeBrowsing: Boolean,
     videoAssist: Boolean,
     videoAutoplayDelaySec: Int,
@@ -122,6 +123,7 @@ internal fun SettingsSheet(
     onBookmarkBar: (Boolean) -> Unit,
     onEditMenu: () -> Unit,
     onTracking: (TrackingProtection) -> Unit,
+    onAdBlocking: (Boolean) -> Unit,
     onSafe: (Boolean) -> Unit,
     onVideo: (Boolean) -> Unit,
     onVideoAutoplayDelay: (Int) -> Unit,
@@ -272,6 +274,7 @@ internal fun SettingsSheet(
         item { SettingsSectionTitle("Gizlilik ve güvenlik") }
         item {
             SettingsGroupCard {
+                SwitchRow("Reklam engelleme", adBlocking, onAdBlocking)
                 Text(
                     "Akıllı izleme engelleme",
                     fontWeight = FontWeight.Medium,

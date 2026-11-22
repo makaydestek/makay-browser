@@ -16,18 +16,14 @@ enum class SearchEngine(val label: String, val queryUrl: String) {
 
 /** Samsung Smart Anti-Tracking benzeri seviyeler */
 enum class TrackingProtection(val label: String, val summary: String) {
-    OFF("Kapalı", "Engelleme yok. Üçüncü taraf çerezler açık."),
-    BASIC(
-        "Temel",
-        "Reklam ağları, bahis/iddaa sponsor videoları ve VAST video reklam istekleri engellenir. Çerezler açık."
-    ),
+    OFF("Kapalı", "İzleyici filtresi kapalı. Reklam engelleme ayrı ayarlanır."),
     BALANCED(
         "Dengeli",
-        "Reklam, izleyici, bahis/iddaa sponsor banner-video ve VAST/IMA pre-roll reklamları engellenir/atlanır. Google vb. oturum açma için üçüncü taraf çerezler açık."
+        "Bilinen analiz ve izleyici istekleri engellenir. Tanınan takip parametreleri temizlenir. Üçüncü taraf çerezler açık."
     ),
     STRICT(
         "Sıkı",
-        "Parmak izi / oturum kaydı alan adları da engellenir; sayfa içi reklam kutuları gizlenir. Üçüncü taraf çerezler kapalı (bazı girişler bozulabilir)."
+        "Parmak izi ve oturum kaydı hizmetleri de engellenir. Üçüncü taraf çerezler ve HTTPS sayfalarındaki HTTP kaynakları kısıtlanır. Bazı girişler ve oynatıcılar etkilenebilir."
     )
 }
 
@@ -58,9 +54,6 @@ class BrowserPreferences private constructor(context: Context) {
 
     private val _adBlock = MutableStateFlow(prefs.getBoolean("ad_block", true))
     val adBlock: StateFlow<Boolean> = _adBlock.asStateFlow()
-
-    private val _trackerBlock = MutableStateFlow(prefs.getBoolean("tracker_block", true))
-    val trackerBlock: StateFlow<Boolean> = _trackerBlock.asStateFlow()
 
     private val _trackingProtection = MutableStateFlow(readTracking())
     val trackingProtection: StateFlow<TrackingProtection> = _trackingProtection.asStateFlow()
@@ -167,22 +160,10 @@ class BrowserPreferences private constructor(context: Context) {
     }
 
     fun setAdBlock(v: Boolean) { prefs.edit().putBoolean("ad_block", v).apply(); _adBlock.value = v }
-    fun setTrackerBlock(v: Boolean) { prefs.edit().putBoolean("tracker_block", v).apply(); _trackerBlock.value = v }
-
     fun setTrackingProtection(level: TrackingProtection) {
-        prefs.edit().putString("tracking_protection", level.name).apply()
+        prefs.edit().putString("tracking_protection", level.name)
+            .putBoolean("tracker_block", level != TrackingProtection.OFF).apply()
         _trackingProtection.value = level
-        when (level) {
-            TrackingProtection.OFF -> {
-                setAdBlock(false); setTrackerBlock(false)
-            }
-            TrackingProtection.BASIC -> {
-                setAdBlock(true); setTrackerBlock(false)
-            }
-            TrackingProtection.BALANCED, TrackingProtection.STRICT -> {
-                setAdBlock(true); setTrackerBlock(true)
-            }
-        }
     }
 
     fun setTextZoom(percent: Int) {
@@ -244,17 +225,13 @@ class BrowserPreferences private constructor(context: Context) {
 
     private fun readTracking(): TrackingProtection {
         val raw = prefs.getString("tracking_protection", null)
+        if (raw == "BASIC") return TrackingProtection.OFF
         if (raw != null) {
             return runCatching { TrackingProtection.valueOf(raw) }.getOrDefault(TrackingProtection.BALANCED)
         }
         // Eski boolean’lardan türet
-        return when {
-            !prefs.getBoolean("ad_block", true) && !prefs.getBoolean("tracker_block", true) ->
-                TrackingProtection.OFF
-            prefs.getBoolean("ad_block", true) && !prefs.getBoolean("tracker_block", true) ->
-                TrackingProtection.BASIC
-            else -> TrackingProtection.BALANCED
-        }
+        return if (prefs.getBoolean("tracker_block", true)) TrackingProtection.BALANCED
+        else TrackingProtection.OFF
     }
 
     companion object {

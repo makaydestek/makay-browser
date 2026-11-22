@@ -113,10 +113,11 @@ object PageBridgeScript {
     fun watchers(
         captureLogin: Boolean,
         videoAutoplayDelayMs: Int = 1500,
-        adHide: Boolean = true
+        adHide: Boolean = true,
+        trackingProtection: Boolean = true
     ): String = buildString {
         append(ssoAssist())
-        append(PrivacyGuardScript.ENABLE)
+        if (trackingProtection) append(PrivacyGuardScript.ENABLE)
         append(VideoLazyPlayScript.enable(videoAutoplayDelayMs))
         append(VideoPlaybackScript.ENABLE)
         if (adHide) append(AdHideScript.ENABLE)

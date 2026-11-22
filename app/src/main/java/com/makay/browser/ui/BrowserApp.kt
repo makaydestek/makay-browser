@@ -180,6 +180,7 @@ fun BrowserApp(viewModel: BrowserViewModel) {
     val downloads by viewModel.downloads.collectAsState()
     val themeMode by viewModel.themeRepo.themeMode.collectAsState()
     val trackingProtection by viewModel.prefs.trackingProtection.collectAsState()
+    val adBlocking by viewModel.prefs.adBlock.collectAsState()
     val safeBrowsing by viewModel.prefs.safeBrowsing.collectAsState()
     val vpnEnabled by viewModel.prefs.vpnEnabled.collectAsState()
     val searchEngine by viewModel.prefs.searchEngine.collectAsState()
@@ -830,6 +831,7 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                         quickAccessHome = quickAccessHome,
                         bookmarkBar = showBookmarkBar,
                         trackingProtection = trackingProtection,
+                        adBlocking = adBlocking,
                         safeBrowsing = safeBrowsing,
                         videoAssist = videoAssist,
                         videoAutoplayDelaySec = videoAutoplayDelaySec,
@@ -854,7 +856,8 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                         onQuickAccessHome = { viewModel.prefs.setQuickAccessHome(it) },
                         onBookmarkBar = { viewModel.prefs.setBookmarkBar(it) },
                         onEditMenu = { viewModel.openSheet(BrowserSheet.MenuCustomize) },
-                        onTracking = { viewModel.prefs.setTrackingProtection(it) },
+                        onTracking = viewModel::setTrackingProtection,
+                        onAdBlocking = viewModel::setAdBlocking,
                         onSafe = { viewModel.prefs.setSafeBrowsing(it) },
                         onVideo = { viewModel.prefs.setVideoAssistant(it) },
                         onVideoAutoplayDelay = { viewModel.prefs.setVideoAutoplayDelaySec(it) },
@@ -970,6 +973,7 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                         Text("Gizlilik panosu", fontWeight = FontWeight.Bold, fontSize = 20.sp)
                         Text("Engellenen reklam: ${ui.adsBlocked}")
                         Text("Engellenen izleyici: ${ui.trackersBlocked}")
+                        SwitchRow("Reklam engelleme", adBlocking, viewModel::setAdBlocking)
                         val blockedHosts = viewModel.adBlock.recentBlockedHosts()
                         if (blockedHosts.isNotEmpty()) {
                             Text("Bu oturumdaki son engellenen alan adları", fontWeight = FontWeight.SemiBold,
@@ -986,11 +990,12 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                         }
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            "Dengeli ve Sıkı modda genel ve Türkçe reklam listeleri otomatik güncellenir. Site istisnaları bu cihazda saklanır.",
+                            "Reklam engelleme açıkken genel ve Türkçe filtre listeleri otomatik güncellenir. Site istisnaları bu cihazda saklanır.",
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        TrackingLevelPicker(trackingProtection) { viewModel.prefs.setTrackingProtection(it) }
+                        Text("Akıllı izleme engelleme", fontWeight = FontWeight.SemiBold)
+                        TrackingLevelPicker(trackingProtection, viewModel::setTrackingProtection)
                         SwitchRow("Korumalı tarama", safeBrowsing) { viewModel.prefs.setSafeBrowsing(it) }
                         SwitchRow("Gizli modda ekran görüntüsü", secretScreenshots) {
                             viewModel.prefs.setSecretScreenshots(it)

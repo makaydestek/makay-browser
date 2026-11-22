@@ -708,9 +708,8 @@ fun BrowserWebView(
                 }
 
                 private fun applySubscriptionFilters(view: WebView?, url: String?) {
-                    val script = viewModel.adBlock.subscriptionCosmeticScript(
-                        url.orEmpty(), viewModel.prefs.trackingProtection.value
-                    ) ?: return
+                    if (!viewModel.prefs.adBlock.value) return
+                    val script = viewModel.adBlock.subscriptionCosmeticScript(url.orEmpty()) ?: return
                     view?.evaluateJavascript(script, null)
                 }
 
@@ -750,11 +749,13 @@ fun BrowserWebView(
                     viewModel.onSiteCertificate(view?.certificate.toSiteInfo())
                     val capture = viewModel.acceptsPasswordBridge()
                     val delayMs = viewModel.prefs.videoAutoplayDelaySec.value.coerceIn(0, 5) * 1000
-                    val adHide = viewModel.prefs.trackingProtection.value !=
-                        com.makay.browser.data.TrackingProtection.OFF &&
+                    val adHide = viewModel.prefs.adBlock.value &&
                         !viewModel.activeSiteAdBlockingDisabled()
                     view?.evaluateJavascript(
-                        PageBridgeScript.watchers(capture, delayMs, adHide),
+                        PageBridgeScript.watchers(
+                            capture, delayMs, adHide,
+                            viewModel.prefs.trackingProtection.value != TrackingProtection.OFF
+                        ),
                         null
                     )
                 }
@@ -786,6 +787,12 @@ fun BrowserWebView(
 
             setDownloadListener { downloadUrl, userAgent, contentDisposition, mimeType, _ ->
                 if (!URLUtil.isNetworkUrl(downloadUrl)) return@setDownloadListener
+                if (viewModel.prefs.safeBrowsing.value && SafeBrowsing.isDangerous(downloadUrl) &&
+                    !viewModel.isUnsafeAllowed(downloadUrl)
+                ) {
+                    viewModel.warnUnsafeUrl(downloadUrl)
+                    return@setDownloadListener
+                }
                 CoroutineScope(Dispatchers.Main).launch {
                     DownloadHelper(ctx).enqueue(
                         downloadUrl, userAgent, contentDisposition, mimeType
@@ -1293,7 +1300,7 @@ private fun allowThirdPartyCookies(viewModel: BrowserViewModel): Boolean =
         // Dengeli'de çerezler açık kalır; aksi halde Google/SSO boş beyaz sayfada kalır.
         // OAuth popup WebView'de ayrıca true zorlanır.
         TrackingProtection.STRICT -> false
-        TrackingProtection.OFF, TrackingProtection.BASIC, TrackingProtection.BALANCED -> true
+        TrackingProtection.OFF, TrackingProtection.BALANCED -> true
     }
 
 private fun mixedContentModeFor(viewModel: BrowserViewModel): Int =

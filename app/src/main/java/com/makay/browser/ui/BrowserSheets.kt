@@ -373,7 +373,8 @@ internal fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> U
 internal fun ExtensionsSheet(vm: BrowserViewModel) {
     val context = LocalContext.current
     val extJson by vm.prefs.extensionsJson.collectAsState()
-    val extensions = remember(extJson) { vm.extensions() }
+    val adBlocking by vm.prefs.adBlock.collectAsState()
+    val extensions = remember(extJson, adBlocking) { vm.extensions() }
     Column(Modifier.padding(16.dp)) {
         Text("Eklentiler", fontWeight = FontWeight.Bold, fontSize = 20.sp)
         Text(

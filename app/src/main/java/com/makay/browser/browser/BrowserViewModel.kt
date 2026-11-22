@@ -194,8 +194,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
-            prefs.trackingProtection.collectLatest { level ->
-                if (level == TrackingProtection.BALANCED || level == TrackingProtection.STRICT) {
+            prefs.adBlock.collectLatest { enabled ->
+                if (enabled) {
                     while (true) {
                         adBlock.refreshSubscriptions()
                         kotlinx.coroutines.delay(24L * 60 * 60 * 1000)
@@ -873,24 +873,16 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         val type = object : TypeToken<List<ExtensionItem>>() {}.type
         return runCatching {
             gson.fromJson<List<ExtensionItem>>(prefs.extensionsJson.value, type)
-        }.getOrDefault(emptyList())
+        }.getOrDefault(emptyList()).map { extension ->
+            if (extension.id == "adblock") extension.copy(enabled = prefs.adBlock.value) else extension
+        }
     }
 
     fun setExtensionEnabled(id: String, enabled: Boolean) {
         val updated = extensions().map { if (it.id == id) it.copy(enabled = enabled) else it }
         prefs.setExtensionsJson(gson.toJson(updated))
         when (id) {
-            "adblock" -> {
-                if (enabled) {
-                    if (prefs.trackingProtection.value == TrackingProtection.OFF) {
-                        prefs.setTrackingProtection(TrackingProtection.BASIC)
-                    } else {
-                        prefs.setAdBlock(true)
-                    }
-                } else {
-                    prefs.setAdBlock(false)
-                }
-            }
+            "adblock" -> setAdBlocking(enabled)
             "dark" -> prefs.setForceDark(enabled)
         }
         snack(if (enabled) "Eklenti açıldı" else "Eklenti kapatıldı")
@@ -2088,7 +2080,19 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun reload() = _ui.update { it.copy(webReloadToken = System.currentTimeMillis(), pendingLoadUrl = activeTab()?.url) }
 
     fun shouldBlockRequest(url: String, isMainFrame: Boolean = false, pageUrl: String? = null): Boolean =
-        adBlock.shouldBlock(url, prefs.trackingProtection.value, isMainFrame, pageUrl)
+        adBlock.shouldBlock(url, prefs.adBlock.value, prefs.trackingProtection.value, isMainFrame, pageUrl)
+
+    fun setAdBlocking(enabled: Boolean) {
+        if (prefs.adBlock.value == enabled) return
+        prefs.setAdBlock(enabled)
+        navReload()
+    }
+
+    fun setTrackingProtection(level: TrackingProtection) {
+        if (prefs.trackingProtection.value == level) return
+        prefs.setTrackingProtection(level)
+        navReload()
+    }
 
     fun activeSiteAdBlockingDisabled(): Boolean {
         val host = runCatching { Uri.parse(activeTab()?.url.orEmpty()).host }.getOrNull().orEmpty()
@@ -2108,7 +2112,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Popup / yeni pencere CTA'ları için: bahis–iddaa reklam adresi mi? */
     fun isGamblingAdUrl(url: String): Boolean =
-        prefs.trackingProtection.value != TrackingProtection.OFF &&
+        prefs.adBlock.value &&
             !activeSiteAdBlockingDisabled() && adBlock.isGamblingAdUrl(url)
 
     fun reportGamblingAdBlocked() = snack("Bahis / iddaa reklamı engellendi")
@@ -2116,10 +2120,10 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     private fun injectPageHelpers() {
         val delayMs = prefs.videoAutoplayDelaySec.value.coerceIn(0, 5) * 1000
         val scripts = buildString {
-            append(PrivacyGuardScript.ENABLE)
+            if (prefs.trackingProtection.value != TrackingProtection.OFF) append(PrivacyGuardScript.ENABLE)
             append(VideoLazyPlayScript.enable(delayMs))
             append(VideoPlaybackScript.ENABLE)
-            if (prefs.trackingProtection.value != TrackingProtection.OFF && !activeSiteAdBlockingDisabled()) {
+            if (prefs.adBlock.value && !activeSiteAdBlockingDisabled()) {
                 append(AdHideScript.ENABLE)
             }
             if (prefs.videoAssistant.value) append(VideoAssistantScript.ENABLE)
