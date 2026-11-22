@@ -329,25 +329,30 @@ object AdHideScript {
       var vids = document.querySelectorAll('video');
       for (var i = 0; i < vids.length; i++) {
         var v = vids[i];
-        if (v.paused || v.ended || !rendered(v)) continue;
-        if (GAMBLING_HREF.test(v.currentSrc || v.src || '')) return v;
+        if (!rendered(v)) continue;
+        if (!v.paused && !v.ended && GAMBLING_HREF.test(v.currentSrc || v.src || '')) return v;
         var p = v.parentElement;
         for (var d = 0; p && d < 4; d++, p = p.parentElement) {
           if (p === document.body || p === document.documentElement) break;
           var nodes = p.querySelectorAll('[class*="reklam"],[class*="advert"],[class*="sponsor"],[class*="promo"],[class*="banner"],[aria-label],[title]');
           for (var n = 0; n < nodes.length; n++) {
             var el = nodes[n];
-            if (el === p || el.contains(v) || !rendered(el)) continue;
+            if (el.contains(v) || el.querySelector('video,iframe') || !rendered(el)) continue;
             var label = ((el.getAttribute('aria-label') || '') + ' ' +
               (el.getAttribute('title') || '') + ' ' +
               (el.textContent || ''));
-            if (label.length > 400 || !GAMBLING_TEXT.test(label)) continue;
+            var link = el.closest('a[href]') || el.querySelector('a[href]');
+            if (!GAMBLING_HREF.test(link ? link.href : '') &&
+                (label.length > 400 || !GAMBLING_TEXT.test(label))) continue;
             var position = window.getComputedStyle(el).position;
             if (position !== 'absolute' && position !== 'fixed') continue;
             var overlay = el.getBoundingClientRect();
             var video = v.getBoundingClientRect();
             if (overlay.left < video.right && overlay.right > video.left &&
-                overlay.top < video.bottom && overlay.bottom > video.top) return v;
+                overlay.top < video.bottom && overlay.bottom > video.top) {
+              // Katman gerçek videonun üstünde de görünebilir. Yalnız katmanı kapat.
+              el.style.setProperty('display', 'none', 'important');
+            }
           }
         }
       }
