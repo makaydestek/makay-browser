@@ -327,11 +327,38 @@ object AdHideScript {
     return false;
   }
 
+  // Bazı siteler bahis sponsorunu IMA/VAST sınıfı eklemeden ana video
+  // oynatıcısında gösteriyor. Oynatıcıya bitişik, kısa ve bahis markası içeren
+  // sponsor katmanını reklam olarak tanı; sayfanın genel metnini tarama.
+  function gamblingVideoAdVisible(){
+    try {
+      var vids = document.querySelectorAll('video');
+      for (var i = 0; i < vids.length; i++) {
+        var v = vids[i];
+        var p = v.parentElement;
+        for (var d = 0; p && d < 4; d++, p = p.parentElement) {
+          if (p === document.body || p === document.documentElement) break;
+          var nodes = p.querySelectorAll('[class*="reklam"],[class*="advert"],[class*="sponsor"],[class*="promo"],[class*="banner"],[aria-label],[title]');
+          for (var n = 0; n < nodes.length; n++) {
+            var el = nodes[n];
+            if (el === p || el.contains(v) || !rendered(el)) continue;
+            var label = ((el.getAttribute('aria-label') || '') + ' ' +
+              (el.getAttribute('title') || '') + ' ' +
+              (el.textContent || '')).slice(0, 400);
+            if (label.length > 400 || !GAMBLING_TEXT.test(label)) continue;
+            if (/reklam|advert|sponsor|promo|bonus|casino|bahis|iddaa/i.test(label)) return true;
+          }
+        }
+      }
+    } catch (e) {}
+    return false;
+  }
+
   function trySkip(){
     try {
       // O16: ağır DOM taraması 2000 ms throttle ile (120 ms'de tam tarama jank/ısı/pil üretiyordu)
       heavySweep(false);
-      var adOn = adVisible();
+      var adOn = adVisible() || gamblingVideoAdVisible();
       // O15: reklam yokken tıklama yapılmaz (önce tıklama, sonra kontrol vardı)
       clickSkip(adOn);
 
