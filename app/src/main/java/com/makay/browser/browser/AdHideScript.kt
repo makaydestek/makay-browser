@@ -165,10 +165,12 @@ object AdHideScript {
         var host;
         try { host = new URL(ad.href || ad.src, document.baseURI).hostname; }
         catch (e) { continue; }
-        if (!/(^|\.)tsyndicate\.(com|net)\.?$/i.test(host)) continue;
+        var reportedAd = /^tr\.simplefh\.live\.?$/i.test(host);
+        if (!reportedAd && !/(^|\.)tsyndicate\.(com|net)\.?$/i.test(host)) continue;
         if (ad.querySelector('video,iframe')) continue;
         ad.style.setProperty('display', 'none', 'important');
-        var slot = ad.closest('[id^="ts_ad_native_"]');
+        var slot = ad.closest('[id^="ts_ad_native_"]') ||
+          (reportedAd ? adLikeContainer(ad) : null);
         if (slot && !Array.prototype.some.call(slot.querySelectorAll('video,iframe'), function(media){
           return media !== ad;
         })) {
