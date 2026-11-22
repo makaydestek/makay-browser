@@ -113,7 +113,7 @@ object AdHideScript {
     if (document.getElementById('makay-adhide')) return;
     var s = document.createElement('style');
     s.id = 'makay-adhide';
-    s.textContent = CSS + HIDE;
+    s.textContent = CSS + HIDE + '[id^="ts_ad_native_"]:not(:has(video,iframe))' + HIDE;
     (document.head || document.documentElement).appendChild(s);
   }
   function hideEl(el){
@@ -159,6 +159,22 @@ object AdHideScript {
   }
   function collapseBlockedFrames(){
     try {
+      var networkAds = document.querySelectorAll('iframe[src],a[href],img[src]');
+      for (var j = 0; j < networkAds.length; j++) {
+        var ad = networkAds[j];
+        var host;
+        try { host = new URL(ad.href || ad.src, document.baseURI).hostname; }
+        catch (e) { continue; }
+        if (!/(^|\.)tsyndicate\.(com|net)\.?$/i.test(host)) continue;
+        if (ad.querySelector('video,iframe')) continue;
+        ad.style.setProperty('display', 'none', 'important');
+        var slot = ad.closest('[id^="ts_ad_native_"]');
+        if (slot && !Array.prototype.some.call(slot.querySelectorAll('video,iframe'), function(media){
+          return media !== ad;
+        })) {
+          slot.style.setProperty('display', 'none', 'important');
+        }
+      }
       var iframes = document.querySelectorAll('iframe');
       for (var i = 0; i < iframes.length; i++) {
         var f = iframes[i];
