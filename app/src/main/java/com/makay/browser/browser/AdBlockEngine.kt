@@ -8,7 +8,7 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * Yerleşik reklam / izleyici engelleme.
  *
- * uBlock Origin yaklaşımı (APK içi, uzak EasyList yok):
+ * Yerleşik kurallar ve güncellenebilir filtre abonelikleri:
  * 1) Ağ engeli — istek tarayıcıdan çıkmadan kesilir
  * 2) Yol / desen engeli — EasyList tarzı alt kaynak kalıpları
  * 3) Kozmetik gizleme — [AdHideScript] (ayrı)
@@ -17,6 +17,18 @@ import java.util.concurrent.ConcurrentHashMap
  * İlham: uBO varsayılan listeleri (EasyList, EasyPrivacy, Peter Lowe) + TR reklam sunucuları.
  */
 class AdBlockEngine(context: Context) {
+    private val subscriptions = FilterSubscriptions(context)
+
+    fun refreshSubscriptions() = subscriptions.refresh()
+
+    fun subscriptionCosmeticScript(url: String, level: TrackingProtection): String? {
+        if (level != TrackingProtection.BALANCED && level != TrackingProtection.STRICT) return null
+        val uri = Uri.parse(url)
+        if (uri.scheme !in setOf("http", "https")) return null
+        val host = uri.host?.lowercase() ?: return null
+        if (isSiteAllowed(host) || isAllowlisted(host)) return null
+        return subscriptions.cosmeticScript(host)
+    }
 
     private val siteAllowlistPrefs = context.applicationContext
         .getSharedPreferences("adblock_site_allowlist", Context.MODE_PRIVATE)
@@ -89,6 +101,11 @@ class AdBlockEngine(context: Context) {
         }
         // EasyList tarzı yol kalıpları — yalnızca alt kaynak (ana belgeyi bozma)
         if (!isMainFrame && level != TrackingProtection.BASIC && isPathAdRequest(url)) {
+            _adsBlocked.incrementAndGet()
+            rememberBlocked(host)
+            return true
+        }
+        if (!isMainFrame && level != TrackingProtection.BASIC && subscriptions.blocks(host)) {
             _adsBlocked.incrementAndGet()
             rememberBlocked(host)
             return true

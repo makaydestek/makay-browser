@@ -703,7 +703,19 @@ fun BrowserWebView(
                     viewModel.onPageStarted(u)
                 }
 
+                override fun onPageCommitVisible(view: WebView?, url: String?) {
+                    applySubscriptionFilters(view, url)
+                }
+
+                private fun applySubscriptionFilters(view: WebView?, url: String?) {
+                    val script = viewModel.adBlock.subscriptionCosmeticScript(
+                        url.orEmpty(), viewModel.prefs.trackingProtection.value
+                    ) ?: return
+                    view?.evaluateJavascript(script, null)
+                }
+
                 override fun onPageFinished(view: WebView?, pageUrl: String?) {
+                    applySubscriptionFilters(view, pageUrl)
                     bridge.pageOrigin = pageUrl.orEmpty()
                     val finishedUrl = pageUrl.orEmpty()
                     if (isAuthOrAccountUrl(finishedUrl)) {
@@ -739,7 +751,8 @@ fun BrowserWebView(
                     val capture = viewModel.acceptsPasswordBridge()
                     val delayMs = viewModel.prefs.videoAutoplayDelaySec.value.coerceIn(0, 5) * 1000
                     val adHide = viewModel.prefs.trackingProtection.value !=
-                        com.makay.browser.data.TrackingProtection.OFF
+                        com.makay.browser.data.TrackingProtection.OFF &&
+                        !viewModel.activeSiteAdBlockingDisabled()
                     view?.evaluateJavascript(
                         PageBridgeScript.watchers(capture, delayMs, adHide),
                         null

@@ -986,7 +986,7 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                         }
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            "Yerleşik engelleme listeleri uygulama güncellemeleriyle yenilenir; site istisnaları bu cihazda saklanır.",
+                            "Dengeli ve Sıkı modda genel ve Türkçe reklam listeleri otomatik güncellenir. Site istisnaları bu cihazda saklanır.",
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

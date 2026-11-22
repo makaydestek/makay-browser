@@ -36,6 +36,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.flatMapLatest
@@ -192,6 +193,16 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     init {
+        viewModelScope.launch(Dispatchers.IO) {
+            prefs.trackingProtection.collectLatest { level ->
+                if (level == TrackingProtection.BALANCED || level == TrackingProtection.STRICT) {
+                    while (true) {
+                        adBlock.refreshSubscriptions()
+                        kotlinx.coroutines.delay(24L * 60 * 60 * 1000)
+                    }
+                }
+            }
+        }
         refreshDefaultBrowserFlag()
         if (prefs.restoreSession.value) {
             restoreSessionIfAny()
@@ -2108,7 +2119,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             append(PrivacyGuardScript.ENABLE)
             append(VideoLazyPlayScript.enable(delayMs))
             append(VideoPlaybackScript.ENABLE)
-            if (prefs.trackingProtection.value != TrackingProtection.OFF) {
+            if (prefs.trackingProtection.value != TrackingProtection.OFF && !activeSiteAdBlockingDisabled()) {
                 append(AdHideScript.ENABLE)
             }
             if (prefs.videoAssistant.value) append(VideoAssistantScript.ENABLE)
