@@ -113,7 +113,8 @@ object AdHideScript {
     if (document.getElementById('makay-adhide')) return;
     var s = document.createElement('style');
     s.id = 'makay-adhide';
-    s.textContent = CSS + HIDE + '[id^="ts_ad_native_"]:not(:has(video,iframe))' + HIDE;
+    s.textContent = CSS + HIDE + '[id^="ts_ad_native_"]:not(:has(video,iframe))' + HIDE +
+      'video[data-makay-active-ad]{visibility:hidden!important;pointer-events:none!important}';
     (document.head || document.documentElement).appendChild(s);
   }
   function hideEl(el){
@@ -264,15 +265,14 @@ object AdHideScript {
     '.ytp-ad-skip-button','.ytp-ad-skip-button-modern','.ytp-skip-ad-button',
     '.ytp-ad-skip-button-container','.ytp-ad-skip-button-container button',
     '.ytp-ad-overlay-close-button','.ytp-ad-overlay-close-container',
-    'button.ytp-ad-skip-button','button[class*="skip-button"]',
+    'button.ytp-ad-skip-button',
     '.ima-skip-button','.ima-ad-skip','button[class*="ima-skip"]',
     '.vjs-ad-skip','.vjs-skip-button','.jw-skip-button','.jw-skip',
     '[class*="skipAd"]','[class*="skip-ad"]','[id*="skip-ad"]',
-    '.ad-skip-button','.skip_ad_button','.e-ad-skip','.skip-button','.ad-skip',
+    '.ad-skip-button','.skip_ad_button','.e-ad-skip','.ad-skip',
     '.ytp-ad-overlay-close-button',
-    'button[aria-label*="Skip"]','button[aria-label*="Atla"]',
     'button[aria-label*="Skip ad"]','button[aria-label*="Reklamı"]',
-    '[title*="Atla"]','[aria-label*="Reklamı atla"]',
+    '[title*="Reklamı atla"]','[aria-label*="Reklamı atla"]',
     '.videoAdUiSkipButton'
   ].join(',');
 
@@ -293,15 +293,16 @@ object AdHideScript {
     return false;
   }
 
-  function clickSkip(adOn){
+  function clickSkip(){
     var nodes;
     try { nodes = document.querySelectorAll(SKIP_SEL); } catch (eS) { return; }
     for (var i = 0; i < nodes.length; i++) {
       var n = nodes[i];
       try {
         if (!rendered(n)) continue;
-        if (!adOn && !inAdContext(n)) continue;
+        if (!inAdContext(n) || n.disabled || n.getAttribute('aria-disabled') === 'true') continue;
         n.click();
+        return true;
       } catch (e) {}
     }
   }
@@ -319,24 +320,17 @@ object AdHideScript {
     hideGamblingVideoOverlays();
   }
 
-  function adVisible(){
-    if (document.querySelector('.ad-showing') ||
-        document.querySelector('.ad-interrupting') ||
-        document.querySelector('.ytp-ad-player-overlay') ||
-        document.querySelector('.ytp-ad-preview-container') ||
-        document.querySelector('div.video-ads') ||
-        document.querySelector('.html5-video-player.ad-showing') ||
-        document.querySelector('.vjs-ad-playing') ||
-        document.querySelector('.jw-flag-ads') ||
-        document.querySelector('[class*="ima-ad"]') ||
-        document.querySelector('[class*="ad-showing"]') ||
-        document.querySelector('[class*="ad-playing"]') ||
-        document.querySelector('[data-ad-playing="true"]') ||
-        document.querySelector('[aria-label*="Reklam süresi"]') ||
-        document.querySelector('[aria-label*="Ad duration"]')) {
-      return true;
+  var AD_MEDIA = '.ima-ad-container video,video[data-ad-media="true"]';
+  function isPlaying(video){
+    return !video.paused && !video.ended && video.readyState >= 1;
+  }
+  function findSeparateAdVideo(){
+    // Ayrı bir reklam videosu varsa içerik videosunu ileri sarma.
+    var separate = document.querySelectorAll(AD_MEDIA);
+    for (var i = 0; i < separate.length; i++) {
+      if (isPlaying(separate[i])) return separate[i];
     }
-    return false;
+    return null;
   }
 
   // Bazı siteler bahis sponsorunu IMA/VAST sınıfı eklemeden ana video
@@ -379,22 +373,31 @@ object AdHideScript {
   }
 
   var accelerated = null;
+  var concealed = null;
+  function restoreConcealed(){
+    if (!concealed) return;
+    concealed.video.removeAttribute('data-makay-active-ad');
+    concealed = null;
+  }
   function trySkip(){
     try {
-      var standardAd = adVisible();
-      var v = standardAd ? document.querySelector(
-        '.ima-ad-container video,.vjs-ad-playing video,.jw-flag-ads video,' +
-        '.ad-showing video,.ad-interrupting video,.ad-playing video,[data-ad-playing="true"] video'
-      ) : null;
-      v = v || findGamblingAdVideo();
+      var playerAd = findSeparateAdVideo();
+      var v = playerAd || findGamblingAdVideo();
+      if (concealed && (concealed.video !== playerAd || concealed.source !== playerAd.currentSrc)) {
+        restoreConcealed();
+      }
       if (accelerated && (accelerated.video !== v || accelerated.source !== v.currentSrc)) {
         if (accelerated.video.playbackRate === 16) accelerated.video.playbackRate = accelerated.rate;
         accelerated = null;
       }
       var source = v ? v.currentSrc : null;
-      clickSkip(false);
+      var skipped = clickSkip();
       heavySweep(false);
-      if (!v || !v.isConnected || v.currentSrc !== source) return;
+      if (skipped || !v || !v.isConnected || !isPlaying(v) || v.currentSrc !== source) return;
+      if (v === playerAd && !concealed) {
+        v.setAttribute('data-makay-active-ad', '');
+        concealed = {video: v, source: source};
+      }
       if (v.duration && isFinite(v.duration) && v.duration > 0 && v.duration < 180) {
         try {
           if (v.currentTime < v.duration - 0.15) v.currentTime = Math.max(0, v.duration - 0.05);
@@ -413,6 +416,9 @@ object AdHideScript {
   setInterval(trySkip, 120);
   document.addEventListener('loadeddata', trySkip, true);
   document.addEventListener('playing', trySkip, true);
+  document.addEventListener('loadstart', function(e){
+    if (concealed && concealed.video === e.target) restoreConcealed();
+  }, true);
 })();
 """
 }
