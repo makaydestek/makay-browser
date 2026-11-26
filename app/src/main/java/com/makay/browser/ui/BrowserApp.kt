@@ -218,14 +218,6 @@ fun BrowserApp(viewModel: BrowserViewModel) {
     val keyboardController = LocalSoftwareKeyboardController.current
     val imeVisible = WindowInsets.isImeVisible
 
-    // TV kumandası açıldığında ilk odak adres alanında olsun; kullanıcı doğrudan
-    // arama/URL girebilsin ve odak rastgele alt çubuk öğelerine düşmesin.
-    LaunchedEffect(isTv, hideBrowserChrome) {
-        if (isTv && !hideBrowserChrome) {
-            kotlinx.coroutines.delay(120)
-            runCatching { omniboxFocus.requestFocus() }
-        }
-    }
     // D30: Kenar geri jesti bayat `imeVisible`/`omniboxEditing` yakalıyordu —
     // jest ve BackHandler lambda'ları eski composition'un değerini seesin diye
     // her zaman güncel State'ten okunur (klavye açıkken doğrudan sayfa geri
@@ -258,6 +250,15 @@ fun BrowserApp(viewModel: BrowserViewModel) {
         !videoFullscreen &&
         configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     val hideBrowserChrome = videoFullscreen || landscapeVideoImmersive
+
+    // TV kumandası açıldığında ilk odak adres alanında olsun; kullanıcı doğrudan
+    // arama/URL girebilsin ve odak rastgele alt çubuk öğelerine düşmesin.
+    LaunchedEffect(isTv, hideBrowserChrome) {
+        if (isTv && !hideBrowserChrome) {
+            kotlinx.coroutines.delay(120)
+            runCatching { omniboxFocus.requestFocus() }
+        }
+    }
 
     LaunchedEffect(scrollButtonsEnabled) {
         if (!scrollButtonsEnabled) viewModel.onScrollY(0)
