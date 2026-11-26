@@ -197,6 +197,7 @@ fun BrowserApp(viewModel: BrowserViewModel) {
     val restoreSessionPref by viewModel.prefs.restoreSession.collectAsState()
     val isBookmarked = bookmarks.any { it.url.equals(tab.url, ignoreCase = true) }
     val omniboxFocus = remember { FocusRequester() }
+    val pageContentFocus = remember { FocusRequester() }
     val homeNavFocus = remember { FocusRequester() }
     var historyQuery by remember { mutableStateOf("") }
     var omniboxEditing by remember { mutableStateOf(false) }
@@ -216,6 +217,15 @@ fun BrowserApp(viewModel: BrowserViewModel) {
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val imeVisible = WindowInsets.isImeVisible
+
+    // TV kumandası açıldığında ilk odak adres alanında olsun; kullanıcı doğrudan
+    // arama/URL girebilsin ve odak rastgele alt çubuk öğelerine düşmesin.
+    LaunchedEffect(isTv, hideBrowserChrome) {
+        if (isTv && !hideBrowserChrome) {
+            kotlinx.coroutines.delay(120)
+            runCatching { omniboxFocus.requestFocus() }
+        }
+    }
     // D30: Kenar geri jesti bayat `imeVisible`/`omniboxEditing` yakalıyordu —
     // jest ve BackHandler lambda'ları eski composition'un değerini seesin diye
     // her zaman güncel State'ten okunur (klavye açıkken doğrudan sayfa geri
@@ -518,6 +528,7 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                 // O22: Öneriler geçmiş arama sorgusundan bağımsız akar
                 history = omniboxHistory,
                 focusRequester = omniboxFocus,
+                pageContentFocusRequester = pageContentFocus,
                 forceEditToken = if (isTv) ui.focusOmniboxToken else 0L,
                 onEditingChange = { omniboxEditing = it },
                 onAddress = viewModel::updateAddress,
@@ -568,7 +579,7 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                     )
                 } else {
                     BrowserWebView(
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxSize().focusRequester(pageContentFocus),
                         viewModel = viewModel,
                         tabId = tab.id,
                         openTabIds = ui.tabs.map { it.id }.toSet(),

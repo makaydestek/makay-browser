@@ -62,6 +62,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -136,6 +137,7 @@ internal fun TopAddressBar(
     trackersBlocked: Long,
     history: List<HistoryEntity> = emptyList(),
     focusRequester: FocusRequester,
+    pageContentFocusRequester: FocusRequester,
     forceEditToken: Long = 0L,
     onEditingChange: (Boolean) -> Unit = {},
     onAddress: (String) -> Unit,
@@ -286,6 +288,8 @@ internal fun TopAddressBar(
                             .heightIn(min = 46.dp)
                             .clip(RoundedCornerShape(24.dp))
                             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))
+                            .focusProperties { down = pageContentFocusRequester }
+                            .focusRequester(focusRequester)
                             .tvFocusRing(enabled = true, shape = RoundedCornerShape(24.dp))
                             .clickable {
                                 tvArmed = true
@@ -314,9 +318,9 @@ internal fun TopAddressBar(
                             overflow = TextOverflow.Ellipsis,
                             fontWeight = FontWeight.Medium
                         )
-                        IconButton(onClick = onReload, modifier = Modifier.size(36.dp)) {
-                            Icon(Icons.Default.Refresh, contentDescription = "Yenile", modifier = Modifier.size(20.dp))
-                        }
+                    }
+                    IconButton(onClick = onReload, modifier = Modifier.tvFocusRing(true, RoundedCornerShape(24.dp))) {
+                        Icon(Icons.Default.Refresh, contentDescription = "Yenile", modifier = Modifier.size(20.dp))
                     }
                 } else {
                     OutlinedTextField(

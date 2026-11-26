@@ -49,6 +49,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -90,6 +92,15 @@ internal fun QuickAccessHome(
     val isTv = LocalContext.current.isLeanbackTv()
     val keyboard = LocalSoftwareKeyboardController.current
     var searchArmed by remember { mutableStateOf(false) }
+    val searchFocusRequester = remember { FocusRequester() }
+
+    androidx.compose.runtime.LaunchedEffect(searchArmed) {
+        if (isTv && searchArmed) {
+            kotlinx.coroutines.delay(60)
+            runCatching { searchFocusRequester.requestFocus() }
+            keyboard?.show()
+        }
+    }
     Column(
         Modifier
             .fillMaxSize()
@@ -120,6 +131,7 @@ internal fun QuickAccessHome(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(28.dp))
                     .background(MaterialTheme.colorScheme.surface)
+                    .focusRequester(searchFocusRequester)
                     .tvFocusRing(true, RoundedCornerShape(28.dp))
                     .clickable { searchArmed = true }
                     .padding(horizontal = 16.dp, vertical = 14.dp)
@@ -135,7 +147,7 @@ internal fun QuickAccessHome(
             OutlinedTextField(
                 value = q,
                 onValueChange = { q = it },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().focusRequester(searchFocusRequester),
                 shape = RoundedCornerShape(28.dp),
                 placeholder = { Text("Adres veya ara (ör. google.com)") },
                 leadingIcon = { Icon(Icons.Default.Language, null, tint = MakayPrimary) },
