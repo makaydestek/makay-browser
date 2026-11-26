@@ -13,6 +13,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
+import android.provider.Settings
 import android.os.Build
 import android.os.Message
 import android.util.Log
@@ -164,17 +165,55 @@ fun BrowserWebView(
             val req = holder.pendingPermissionRequest
             holder.pendingPermissionRequest = null
             if (req != null) {
-                // D29: Grant yalnız tanınan kaynaklara ve TÜM izinler
-                // onaylandığında — bilinmeyen türler asla verilmez.
+                // Yalnız Android izni gerçekten verilmiş kaynakları WebView'e aç.
+                // Örneğin mikrofon izni varken kamera reddedilirse ses yine çalışabilir.
                 val allowed = req.resources.filter { res ->
-                    res == PermissionRequest.RESOURCE_VIDEO_CAPTURE ||
-                        res == PermissionRequest.RESOURCE_AUDIO_CAPTURE
+                    val permission = when (res) {
+                        PermissionRequest.RESOURCE_VIDEO_CAPTURE -> Manifest.permission.CAMERA
+                        PermissionRequest.RESOURCE_AUDIO_CAPTURE -> Manifest.permission.RECORD_AUDIO
+                        else -> null
+                    }
+                    permission != null && ContextCompat.checkSelfPermission(
+                        activity, permission
+                    ) == PackageManager.PERMISSION_GRANTED
                 }
-                val allGranted = granted.isNotEmpty() && granted.values.all { it }
-                if (allowed.isNotEmpty() && allGranted) {
+                if (allowed.isNotEmpty()) {
                     req.grant(allowed.toTypedArray())
                 } else {
                     req.deny()
+                }
+                val deniedMic = req.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE) &&
+                    ContextCompat.checkSelfPermission(
+                        activity, Manifest.permission.RECORD_AUDIO
+                    ) != PackageManager.PERMISSION_GRANTED
+                val deniedCamera = req.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE) &&
+                    ContextCompat.checkSelfPermission(
+                        activity, Manifest.permission.CAMERA
+                    ) != PackageManager.PERMISSION_GRANTED
+                if ((deniedMic || deniedCamera) && !activity.isFinishing) {
+                    val permissionName = when {
+                        deniedMic && deniedCamera -> "mikrofon ve kamera"
+                        deniedMic -> "mikrofon"
+                        else -> "kamera"
+                    }
+                    android.app.AlertDialog.Builder(activity)
+                        .setTitle("Cihaz izni gerekli")
+                        .setMessage(
+                            "Sesli arama veya görüşme için Makay Browser'ın $permissionName " +
+                                "iznini açın. İzni uygulama ayarlarından yönetebilirsiniz."
+                        )
+                        .setPositiveButton("Ayarları aç") { _, _ ->
+                            runCatching {
+                                activity.startActivity(
+                                    Intent(
+                                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        Uri.parse("package:${activity.packageName}")
+                                    )
+                                )
+                            }
+                        }
+                        .setNegativeButton("Kapat", null)
+                        .show()
                 }
             }
             val geoCb = holder.geoCallback
