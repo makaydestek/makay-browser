@@ -44,6 +44,9 @@ import com.makay.browser.ui.tv.tvFocusRing
 import com.makay.browser.util.MakayEcosystemHelper
 import com.makay.browser.util.isLeanbackTv
 
+// Geçici olarak ayarlardaki ekosistem alanını gizle; gerekince true yapılabilir.
+private const val SHOW_INSTALLED_MAKAY_APPS = false
+
 @Composable
 internal fun SettingsSectionTitle(text: String) {
     Text(
@@ -182,7 +185,10 @@ internal fun SettingsSheet(
 
     val context = LocalContext.current
     val webViewPackage = remember { android.webkit.WebView.getCurrentWebViewPackage() }
-    val makayApps = remember { MakayEcosystemHelper.installedApps(context) }
+    val makayApps = remember {
+        if (SHOW_INSTALLED_MAKAY_APPS) MakayEcosystemHelper.installedApps(context)
+        else emptyList()
+    }
 
     LazyColumn(
         Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -390,7 +396,7 @@ internal fun SettingsSheet(
             }
         }
 
-        if (makayApps.isNotEmpty()) {
+        if (SHOW_INSTALLED_MAKAY_APPS && makayApps.isNotEmpty()) {
             item { SettingsSectionTitle("Makay uygulamaları") }
             item {
                 Card(
