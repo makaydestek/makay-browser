@@ -1,6 +1,7 @@
 package com.makay.browser.ui
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -65,6 +66,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -81,11 +83,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import androidx.core.graphics.drawable.toBitmap
 import com.makay.browser.browser.UrlUtils
 import com.makay.browser.data.db.BookmarkEntity
 import com.makay.browser.data.db.HistoryEntity
 import com.makay.browser.ui.theme.MakayPrimary
 import com.makay.browser.ui.tv.tvFocusRing
+import com.makay.browser.util.InstalledWebApp
 import com.makay.browser.util.isLeanbackTv
 
 @Composable
@@ -138,6 +142,8 @@ internal fun TopAddressBar(
     history: List<HistoryEntity> = emptyList(),
     focusRequester: FocusRequester,
     pageContentFocusRequester: FocusRequester,
+    installedWebApp: InstalledWebApp? = null,
+    onOpenInstalledWebApp: (InstalledWebApp) -> Unit = {},
     forceEditToken: Long = 0L,
     onEditingChange: (Boolean) -> Unit = {},
     onAddress: (String) -> Unit,
@@ -319,6 +325,9 @@ internal fun TopAddressBar(
                             fontWeight = FontWeight.Medium
                         )
                     }
+                    installedWebApp?.let { app ->
+                        InstalledWebAppShortcut(app, isTv) { onOpenInstalledWebApp(app) }
+                    }
                     IconButton(onClick = onReload, modifier = Modifier.tvFocusRing(true, RoundedCornerShape(24.dp))) {
                         Icon(Icons.Default.Refresh, contentDescription = "Yenile", modifier = Modifier.size(20.dp))
                     }
@@ -386,6 +395,11 @@ internal fun TopAddressBar(
                         },
                         trailingIcon = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (!editing && installedWebApp != null) {
+                                    InstalledWebAppShortcut(installedWebApp, isTv) {
+                                        onOpenInstalledWebApp(installedWebApp)
+                                    }
+                                }
                                 if (adsBlocked + trackersBlocked > 0 && !editing) {
                                     IconButton(onClick = onOpenPrivacy, modifier = Modifier.size(36.dp)) {
                                         Icon(
@@ -504,6 +518,36 @@ internal fun TopAddressBar(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun InstalledWebAppShortcut(
+    app: InstalledWebApp,
+    isTv: Boolean,
+    onClick: () -> Unit
+) {
+    val context = LocalContext.current
+    val icon = remember(app.packageName) {
+        runCatching {
+            context.packageManager.getApplicationIcon(app.packageName)
+                .toBitmap(width = 96, height = 96)
+                .asImageBitmap()
+        }.getOrNull()
+    }
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier.tvFocusRing(isTv, RoundedCornerShape(12.dp)).size(40.dp)
+    ) {
+        if (icon != null) {
+            Image(
+                bitmap = icon,
+                contentDescription = "${app.label} uygulamasında aç",
+                modifier = Modifier.size(26.dp)
+            )
+        } else {
+            Icon(Icons.Default.Home, contentDescription = "${app.label} uygulamasında aç")
         }
     }
 }

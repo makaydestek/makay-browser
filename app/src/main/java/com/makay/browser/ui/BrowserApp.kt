@@ -157,7 +157,11 @@ import com.makay.browser.ui.theme.ThemeMode
 import com.makay.browser.update.AppUpdateViewModel
 import com.makay.browser.update.findActivity
 import com.makay.browser.util.isLeanbackTv
+import com.makay.browser.util.InstalledWebApp
+import com.makay.browser.util.InstalledWebAppResolver
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
@@ -214,6 +218,13 @@ fun BrowserApp(viewModel: BrowserViewModel) {
     val snackbar = remember { SnackbarHostState() }
     val context = LocalContext.current
     val isTv = remember(context) { context.isLeanbackTv() }
+    var installedWebApps by remember { mutableStateOf(emptyList<InstalledWebApp>()) }
+    LaunchedEffect(tab.url) {
+        installedWebApps = emptyList()
+        installedWebApps = withContext(Dispatchers.IO) {
+            InstalledWebAppResolver.find(context, tab.url)
+        }
+    }
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val imeVisible = WindowInsets.isImeVisible
@@ -530,6 +541,7 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                 history = omniboxHistory,
                 focusRequester = omniboxFocus,
                 pageContentFocusRequester = pageContentFocus,
+                installedWebApp = installedWebApps.firstOrNull(),
                 forceEditToken = if (isTv) ui.focusOmniboxToken else 0L,
                 onEditingChange = { omniboxEditing = it },
                 onAddress = viewModel::updateAddress,
@@ -537,7 +549,10 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                 onReload = viewModel::navReload,
                 onToggleBookmark = viewModel::toggleBookmark,
                 onOpenPrivacy = { viewModel.openSheet(BrowserSheet.Privacy) },
-                onOpenSiteInfo = { viewModel.openSheet(BrowserSheet.SiteInfo) }
+                onOpenSiteInfo = { viewModel.openSheet(BrowserSheet.SiteInfo) },
+                onOpenInstalledWebApp = { app ->
+                    InstalledWebAppResolver.open(context, app, tab.url)
+                }
             )
 
             if (showBookmarkBar && bookmarks.isNotEmpty()) {
