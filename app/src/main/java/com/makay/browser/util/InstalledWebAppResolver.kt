@@ -30,10 +30,6 @@ object InstalledWebAppResolver {
                 if (packageName == context.packageName || packageName in genericWebPackages) {
                     return@mapNotNull null
                 }
-                val appInfo = activity.applicationInfo
-                if (appInfo.category == android.content.pm.ApplicationInfo.CATEGORY_BROWSERS) {
-                    return@mapNotNull null
-                }
                 InstalledWebApp(packageName, info.loadLabel(pm)?.toString().orEmpty())
             }
             .distinctBy { it.packageName }
