@@ -1,0 +1,3 @@
+# GitHub Linguist: include the Android/Kotlin sources in repository language stats.
+*.kt linguist-language=Kotlin linguist-detectable=true
+*.kts linguist-language=Kotlin linguist-detectable=true
