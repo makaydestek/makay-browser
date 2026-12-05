@@ -2066,7 +2066,15 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun reload() = _ui.update { it.copy(webReloadToken = System.currentTimeMillis(), pendingLoadUrl = activeTab()?.url) }
 
     fun shouldBlockRequest(url: String, isMainFrame: Boolean = false, pageUrl: String? = null): Boolean =
-        adBlock.shouldBlock(url, prefs.adBlock.value, prefs.trackingProtection.value, isMainFrame, pageUrl)
+        adBlock.shouldBlock(
+            url, prefs.adBlock.value, prefs.trackingProtection.value, isMainFrame, pageUrl,
+            prefs.customAdFilters.value
+        )
+
+    fun setCustomAdFilters(filters: Collection<String>) {
+        prefs.setCustomAdFilters(filters)
+        navReload()
+    }
 
     fun setAdBlocking(enabled: Boolean) {
         if (prefs.adBlock.value == enabled) return
@@ -2110,7 +2118,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             append(VideoLazyPlayScript.enable(delayMs))
             append(VideoPlaybackScript.ENABLE)
             if (prefs.adBlock.value && !activeSiteAdBlockingDisabled()) {
-                append(AdHideScript.ENABLE)
+                append(AdHideScript.withCustomFilters(prefs.customAdFilters.value))
             }
             if (prefs.videoAssistant.value) append(VideoAssistantScript.ENABLE)
             if (prefs.forceDark.value || extensions().any { it.id == "dark" && it.enabled }) {

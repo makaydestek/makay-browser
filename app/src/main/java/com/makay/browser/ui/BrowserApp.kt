@@ -185,6 +185,7 @@ fun BrowserApp(viewModel: BrowserViewModel) {
     val themeMode by viewModel.themeRepo.themeMode.collectAsState()
     val trackingProtection by viewModel.prefs.trackingProtection.collectAsState()
     val adBlocking by viewModel.prefs.adBlock.collectAsState()
+    val customAdFilters by viewModel.prefs.customAdFilters.collectAsState()
     val safeBrowsing by viewModel.prefs.safeBrowsing.collectAsState()
     val vpnEnabled by viewModel.prefs.vpnEnabled.collectAsState()
     val searchEngine by viewModel.prefs.searchEngine.collectAsState()
@@ -859,6 +860,7 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                         bookmarkBar = showBookmarkBar,
                         trackingProtection = trackingProtection,
                         adBlocking = adBlocking,
+                        customAdFilters = customAdFilters,
                         safeBrowsing = safeBrowsing,
                         videoAssist = videoAssist,
                         videoAutoplayDelaySec = videoAutoplayDelaySec,
@@ -885,6 +887,7 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                         onEditMenu = { viewModel.openSheet(BrowserSheet.MenuCustomize) },
                         onTracking = viewModel::setTrackingProtection,
                         onAdBlocking = viewModel::setAdBlocking,
+                        onCustomAdFilters = viewModel::setCustomAdFilters,
                         onSafe = { viewModel.prefs.setSafeBrowsing(it) },
                         onVideo = { viewModel.prefs.setVideoAssistant(it) },
                         onVideoAutoplayDelay = { viewModel.prefs.setVideoAutoplayDelaySec(it) },

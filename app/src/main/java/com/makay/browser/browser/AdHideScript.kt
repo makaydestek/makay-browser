@@ -1,5 +1,7 @@
 package com.makay.browser.browser
 
+import org.json.JSONArray
+
 /**
  * Kozmetik + video skip katmanı (uBlock Origin: network first, cosmetic second).
  * Ağda kesilemeyen yer tutucuları / native sponsorları gizler; düşük CSS kuralı sayısı.
@@ -8,6 +10,15 @@ package com.makay.browser.browser
  * marka + kampanya metni tabanlı kapsayıcı gizleme ve genişletilmiş atla düğmeleri.
  */
 object AdHideScript {
+    fun withCustomFilters(filters: Collection<String>): String {
+        val cleaned = filters.map { it.trim().lowercase() }.filter(String::isNotEmpty).distinct()
+        if (cleaned.isEmpty()) return ENABLE
+        return ENABLE.replace(
+            "var USER_FILTERS = [];",
+            "var USER_FILTERS = ${JSONArray(cleaned).toString()};"
+        )
+    }
+
     const val ENABLE = """
 (function(){
   if (window.__makayAdHide) return;
@@ -106,8 +117,26 @@ object AdHideScript {
     '[class*="hugobet"]','[id*="hugobet"]','[data-advertiser*="hugobet"]'
   ].join(',');
   var HIDE = '{display:none!important;visibility:hidden!important;height:0!important;max-height:0!important;overflow:hidden!important;pointer-events:none!important;}';
-  var GAMBLING_HREF = /(casinoroyal|casino-royal|casibom|casinomaxi|meritking|jojobet|betboo|superbahis|mobilbahis|holiganbet|marsbahis|matadorbet|kralbet|sekabet|betpas|rombahis|imajbet|betnano|betebet|betasus|betcup|bets?10\.|\/\/betx[\.\/]|betx\.|iddaa\.|axbet|reklamstore|adbetnetwork|bethub\.io|winaffiliates|artemisaffiliates|canlibahis|canli-bahis|hugobet|pusulabet|grandpashabet|goldenbahis|restbet|baywin|betpark|betlike|betwoon|betturkey|betkanyon|betsaddy|betticket|betkolik|betorder|betzula|betibom|betkom|betist|betcio|betonbet|betpuan|betsul|betvakti|birebin|dinamobet|nakitbahis|perabet|tipobet|mariobet|matbet|tempobet|timebet|superbetin|supertotobet|sportotobet|totobet|vdcasino|venusbet|onwin|piabet|pinbahis|sahabet|safirbet|setrabet|showbet|lunabet|limanbet|kalebet|kulisbet|lordcasino|mrking|paribahis|piramitbet|privebet|probahis|pumabet|raksbet|rexbet|romabet|roxbet|royalbet|slotbar|tarafbet|tulipbet|ultrabet|verabet|vertabet|victorbet|vizebet|vodobet|yakabet|yildizbet|yuubet|zaferbet|zeybett|melbet|1xbet|mostbet|betsson|vavada|joycasino|nesine|bilyoner|misli\.com|tuttur)/i;
-  var GAMBLING_TEXT = /(hugobet|pusulabet|grandpashabet|goldenbahis|restbet|baywin|betpark|betlike|betwoon|betturkey|betkanyon|betsaddy|betticket|betkolik|betorder|betzula|betibom|betkom|betist|betcio|betonbet|betpuan|betrikobet|betsul|betvakti|birebin|dinamobet|nakitbahis|perabet|tipobet|mariobet|matbet|tempobet|timebet|superbetin|supertotobet|sportotobet|totobet|vdcasino|venusbet|piabet|pinbahis|sahabet|safirbet|setrabet|showbet|lunabet|limanbet|kalebet|kulisbet|lordcasino|mrking|paribahis|piramitbet|privebet|probahis|pumabet|raksbet|rexbet|romabet|roxbet|royalbet|slotbar|tarafbet|tulipbet|ultrabet|verabet|vertabet|victorbet|vizebet|vodobet|yakabet|yildizbet|yuubet|zaferbet|zeybett|melbet|1xbet|mostbet|betsson|vavada|joycasino|nesine|bilyoner|tuttur|casibom|casinomaxi|meritking|jojobet|betboo|superbahis|mobilbahis|holiganbet|marsbahis|matadorbet|kralbet|sekabet|betpas|rombahis|imajbet|bets10|betx\.|free\s*bet|hoş\s*geldin\s*bonus|hoşgeldin\s*bonus|spor\s*bonus|deneme\s*bonus|çevrimsiz|cevrimsiz|şimdi\s*oyna|canl[iı]\s*bahis)/i;
+  var GAMBLING_HREF = /(casinoroyal|casino-royal|casibom|casinomaxi|meritking|meritbet|multwin|jojobet|betboo|superbahis|mobilbahis|holiganbet|marsbahis|matadorbet|kralbet|sekabet|betpas|rombahis|imajbet|betnano|betebet|betasus|betcup|bets?10\.|\/\/betx[\.\/]|betx\.|iddaa\.|axbet|reklamstore|adbetnetwork|bethub\.io|winaffiliates|artemisaffiliates|canlibahis|canli-bahis|hugobet|pusulabet|grandpashabet|goldenbahis|restbet|baywin|betpark|betlike|betwoon|betturkey|betkanyon|betsaddy|betticket|betkolik|betorder|betzula|betibom|betkom|betist|betcio|betonbet|betpuan|betsul|betvakti|birebin|dinamobet|nakitbahis|perabet|tipobet|mariobet|matbet|tempobet|timebet|superbetin|supertotobet|sportotobet|totobet|vdcasino|venusbet|onwin|piabet|pinbahis|sahabet|safirbet|setrabet|showbet|lunabet|limanbet|kalebet|kulisbet|lordcasino|mrking|paribahis|piramitbet|privebet|probahis|pumabet|raksbet|rexbet|romabet|roxbet|royalbet|slotbar|tarafbet|tulipbet|ultrabet|verabet|vertabet|victorbet|vizebet|vodobet|yakabet|yildizbet|yuubet|zaferbet|zeybett|melbet|1xbet|mostbet|betsson|vavada|joycasino|nesine|bilyoner|misli\.com|tuttur)/i;
+  var GAMBLING_TEXT = /(multwin|meritbet|hugobet|pusulabet|grandpashabet|goldenbahis|restbet|baywin|betpark|betlike|betwoon|betturkey|betkanyon|betsaddy|betticket|betkolik|betorder|betzula|betibom|betkom|betist|betcio|betonbet|betpuan|betrikobet|betsul|betvakti|birebin|dinamobet|nakitbahis|perabet|tipobet|mariobet|matbet|tempobet|timebet|superbetin|supertotobet|sportotobet|totobet|vdcasino|venusbet|piabet|pinbahis|sahabet|safirbet|setrabet|showbet|lunabet|limanbet|kalebet|kulisbet|lordcasino|mrking|paribahis|piramitbet|privebet|probahis|pumabet|raksbet|rexbet|romabet|roxbet|royalbet|slotbar|tarafbet|tulipbet|ultrabet|verabet|vertabet|victorbet|vizebet|vodobet|yakabet|yildizbet|yuubet|zaferbet|zeybett|melbet|1xbet|mostbet|betsson|vavada|joycasino|nesine|bilyoner|tuttur|casibom|casinomaxi|meritking|jojobet|betboo|superbahis|mobilbahis|holiganbet|marsbahis|matadorbet|kralbet|sekabet|betpas|rombahis|imajbet|bets10|betx\.|free\s*bet|hoş\s*geldin\s*bonus|hoşgeldin\s*bonus|spor\s*bonus|deneme\s*bonus|çevrimsiz|cevrimsiz|şimdi\s*oyna|canl[iı]\s*bahis)/i;
+  // Reklamveren adları değişebildiği için marka listesine ek olarak reklam
+  // bağlamındaki kategori ve kampanya dilini tanı.
+  var GAMBLING_CATEGORY = /(?:casino|casinos|slot\s*(?:oyun|game|machine)?|sports?\s*book|sports?\s*betting|bahis|iddaa|canl[iı]\s*bahis|kupon|oranlar?|jackpot|free\s*spins?|freebet|free\s*bet|deneme\s*bonus|hoş\s*geldin\s*bonus|hoşgeldin\s*bonus|welcome\s*bonus|çevrimsiz|cevrimsiz|yatırım\s*bonus|deposit\s*bonus|para\s*yatır|cash\s*out)/i;
+  var BETTING_BRAND = /\b[a-z0-9-]{3,}bet(?:\d+)?\b/i;
+  var AD_CONTEXT_TEXT = /(?:\bad\b|advert|reklam|sponsor|promo|bonus|visit\s+advertiser|reklamveren|çekiliş|cekilis|lottery|raffle)/i;
+  var USER_FILTERS = [];
+  function hasUserFilter(text){
+    var value = (text || '').toString().toLowerCase();
+    for (var i = 0; i < USER_FILTERS.length; i++) {
+      if (USER_FILTERS[i] && value.indexOf(USER_FILTERS[i]) >= 0) return true;
+    }
+    return false;
+  }
+  function hasGamblingCue(text){
+    var value = (text || '').toString().slice(0, 500).toLowerCase();
+    return GAMBLING_TEXT.test(value) || GAMBLING_CATEGORY.test(value) ||
+      (BETTING_BRAND.test(value) && AD_CONTEXT_TEXT.test(value));
+  }
   var AD_LIKE = /(reklam|advert|sponsor|promo|banner|bonus|ad-slot|ad_unit|adunit|ad-overlay|preroll|pre-roll|midroll|ima-ad|video-ad|player-ad|(^|[\s_-])ad([\s_-]|$))/i;
   function inject(){
     if (document.getElementById('makay-adhide')) return;
@@ -195,7 +224,7 @@ object AdHideScript {
       for (var i = 0; i < nodes.length; i++) {
         var el = nodes[i];
         var href = (el.getAttribute('href') || el.getAttribute('src') || el.getAttribute('data-src') || '');
-        if (GAMBLING_HREF.test(href)) {
+        if (GAMBLING_HREF.test(href) || hasUserFilter(href)) {
           var box = adLikeContainer(el) || el;
           hideEl(box);
           hideEl(el);
@@ -209,7 +238,7 @@ object AdHideScript {
         if (bt.length > 400) continue;
         var t = (b.getAttribute('aria-label') || b.title || b.alt || '').toLowerCase();
         if (!t) t = bt.slice(0, 300).toLowerCase();
-        if (GAMBLING_TEXT.test(t) && rendered(b)) hideEl(b);
+        if ((hasGamblingCue(t) || hasUserFilter(t) || hasUserFilter(bt)) && rendered(b)) hideEl(b);
       }
     } catch (e) {}
   }
@@ -229,7 +258,7 @@ object AdHideScript {
         if (el.getAttribute('data-makay-gamble') === '1') continue;
         var full = el.textContent || '';
         if (!full || full.length > 400) continue;
-        if (!GAMBLING_TEXT.test(full)) continue;
+        if (!hasGamblingCue(full) && !hasUserFilter(full)) continue;
         if (rendered(el)) hideEl(el);
       }
       // Video üstündeki şerit / kart: yalnızca video dışındaki küçük overlay çocukları
@@ -246,7 +275,7 @@ object AdHideScript {
             if (kid === vid || kid.contains(vid)) continue;
             if (kid.getAttribute('data-makay-gamble') === '1') continue;
             var kt = kid.textContent || '';
-            if (!kt || kt.length > 400 || !GAMBLING_TEXT.test(kt)) continue;
+            if (!kt || kt.length > 400 || (!hasGamblingCue(kt) && !hasUserFilter(kt))) continue;
             var h = kid.offsetHeight || 0;
             var pos = '';
             try { pos = window.getComputedStyle(kid).position || ''; } catch (e) {}
@@ -275,6 +304,8 @@ object AdHideScript {
     '[title*="Reklamı atla"]','[aria-label*="Reklamı atla"]',
     '.videoAdUiSkipButton'
   ].join(',');
+  var TEXT_SKIP_RE = /^(?:skip(?:\s+this)?\s+ad|skip\s+advertisement|reklamı\s*(?:atla|geç)|reklami\s*(?:atla|gec)|atla)(?:\s*[›>→]+)?$/i;
+  var lastTextSkipScan = 0;
 
   // O15: Reklam yokken tıklama yok — düğme yalnız gerçekten görünür VEYA
   // reklam bağlamındaysa basılır (gizli/kalan DOM düğmelerine saniyede
@@ -305,6 +336,39 @@ object AdHideScript {
         return true;
       } catch (e) {}
     }
+    // Birçok mobil oynatıcı atlama kontrolünü sınıfsız bir metin kapsayıcısı
+    // olarak üretir (ör. “Skip Ad ›”). Sadece görünür, tam eşleşen ve tıklanabilir
+    // kontrole bas; sayfadaki genel bağlantılara dokunma.
+    var now = new Date().getTime();
+    if (now - lastTextSkipScan < 400) return false;
+    lastTextSkipScan = now;
+    try {
+      var candidates = document.querySelectorAll('button,[role="button"],a,[onclick],[tabindex],div,span');
+      for (var j = 0; j < candidates.length; j++) {
+        var candidate = candidates[j];
+        if (!rendered(candidate)) continue;
+        var label = (candidate.getAttribute('aria-label') || candidate.getAttribute('title') || candidate.textContent || '')
+          .replace(/\s+/g, ' ').trim();
+        if (label.length > 40 || !TEXT_SKIP_RE.test(label)) continue;
+        var target = null;
+        for (var depth = 0, parent = candidate; parent && depth < 4; depth++, parent = parent.parentElement) {
+          var parentLabel = (parent.getAttribute('aria-label') || parent.getAttribute('title') || parent.textContent || '')
+            .replace(/\s+/g, ' ').trim();
+          if (parentLabel.length > 40 || !TEXT_SKIP_RE.test(parentLabel)) break;
+          var clickable = /^(BUTTON|A)$/.test(parent.tagName) || parent.getAttribute('role') === 'button' ||
+            parent.hasAttribute('onclick') || parent.hasAttribute('tabindex') ||
+            window.getComputedStyle(parent).cursor === 'pointer';
+          if (clickable && rendered(parent) && !parent.disabled && parent.getAttribute('aria-disabled') !== 'true') {
+            target = parent;
+            break;
+          }
+        }
+        if (!target) continue;
+        target.click();
+        return true;
+      }
+    } catch (eText) {}
+    return false;
   }
 
   // O16: Tam DOM taraması her 120 ms tik'te değil — 2000 ms'de bir.
@@ -342,7 +406,8 @@ object AdHideScript {
       for (var i = 0; i < vids.length; i++) {
         var v = vids[i];
         if (!rendered(v)) continue;
-        if (!v.paused && !v.ended && GAMBLING_HREF.test(v.currentSrc || v.src || '')) return v;
+        if (!v.paused && !v.ended &&
+            (GAMBLING_HREF.test(v.currentSrc || v.src || '') || hasUserFilter(v.currentSrc || v.src || ''))) return v;
         var p = v.parentElement;
         for (var d = 0; p && d < 4; d++, p = p.parentElement) {
           if (p === document.body || p === document.documentElement) break;
@@ -355,7 +420,7 @@ object AdHideScript {
               (el.textContent || ''));
             var link = el.closest('a[href]') || el.querySelector('a[href]');
             if (!GAMBLING_HREF.test(link ? link.href : '') &&
-                (label.length > 400 || !GAMBLING_TEXT.test(label))) continue;
+                (label.length > 400 || (!hasGamblingCue(label) && !hasUserFilter(label)))) continue;
             var position = window.getComputedStyle(el).position;
             if (position !== 'absolute' && position !== 'fixed') continue;
             var overlay = el.getBoundingClientRect();

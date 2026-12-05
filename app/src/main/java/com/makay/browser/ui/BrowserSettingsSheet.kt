@@ -104,6 +104,7 @@ internal fun SettingsSheet(
     bookmarkBar: Boolean,
     trackingProtection: TrackingProtection,
     adBlocking: Boolean,
+    customAdFilters: Set<String>,
     safeBrowsing: Boolean,
     videoAssist: Boolean,
     videoAutoplayDelaySec: Int,
@@ -127,6 +128,7 @@ internal fun SettingsSheet(
     onEditMenu: () -> Unit,
     onTracking: (TrackingProtection) -> Unit,
     onAdBlocking: (Boolean) -> Unit,
+    onCustomAdFilters: (Collection<String>) -> Unit,
     onSafe: (Boolean) -> Unit,
     onVideo: (Boolean) -> Unit,
     onVideoAutoplayDelay: (Int) -> Unit,
@@ -152,6 +154,10 @@ internal fun SettingsSheet(
 ) {
     var homeDraft by remember(homePage) { mutableStateOf(homePage) }
     var showHomeEditor by remember { mutableStateOf(false) }
+    var showAdFilterEditor by remember { mutableStateOf(false) }
+    var adFilterDraft by remember(customAdFilters) {
+        mutableStateOf(customAdFilters.sorted().joinToString("\n"))
+    }
 
     if (showHomeEditor) {
         AlertDialog(
@@ -179,6 +185,41 @@ internal fun SettingsSheet(
                     onHomePage(homeDraft)
                     showHomeEditor = false
                 }) { Text("Google") }
+            }
+        )
+    }
+
+    if (showAdFilterEditor) {
+        AlertDialog(
+            onDismissRequest = { showAdFilterEditor = false },
+            title = { Text("Özel reklam filtreleri") },
+            text = {
+                Column {
+                    Text(
+                        "Reklam bağlantısında veya reklam alanı metninde geçen kelime, marka ya da kodu yazın. Her satıra bir ifade veya virgülle ayırarak birden çok ifade ekleyin. Eşleşme büyük/küçük harfe duyarsızdır; *B20* gibi yıldızlar isteğe bağlıdır.",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
+                    OutlinedTextField(
+                        value = adFilterDraft,
+                        onValueChange = { adFilterDraft = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 4,
+                        maxLines = 8,
+                        label = { Text("Kelime veya kodlar") },
+                        placeholder = { Text("B20\nB21\nBahis markası") }
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onCustomAdFilters(adFilterDraft.split(',', ';', '\n', '\r'))
+                    showAdFilterEditor = false
+                }) { Text("Kaydet") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAdFilterEditor = false }) { Text("İptal") }
             }
         )
     }
@@ -281,6 +322,14 @@ internal fun SettingsSheet(
         item {
             SettingsGroupCard {
                 SwitchRow("Reklam engelleme", adBlocking, onAdBlocking)
+                SettingsNavRow(
+                    "Özel reklam filtreleri",
+                    if (customAdFilters.isEmpty()) "Kelime, marka veya kod ekle"
+                    else "${customAdFilters.size} ifade etkin"
+                ) {
+                    adFilterDraft = customAdFilters.sorted().joinToString("\n")
+                    showAdFilterEditor = true
+                }
                 Text(
                     "Akıllı izleme engelleme",
                     fontWeight = FontWeight.Medium,

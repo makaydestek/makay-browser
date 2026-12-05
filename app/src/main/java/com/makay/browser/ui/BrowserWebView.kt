@@ -726,8 +726,18 @@ fun BrowserWebView(
                                 ByteArrayInputStream(MAIN_FRAME_BLOCKED_HTML.toByteArray(Charsets.UTF_8))
                             )
                         }
-                        // Her engellemede yeni boş dizi ayırma → GC / kaydırma jank
-                        return WebResourceResponse("text/plain", "utf-8", EmptyBodyStream())
+                        // Reklam isteğini başarılı 200 + boş gövde gibi gösterme.
+                        // Bazı VAST/IMA oynatıcıları bu durumda yanıt bekleyip içerik
+                        // videosuna geçemiyor; 403 reklam isteğinin başarısız olduğunu
+                        // bildirerek oynatıcının hata/fallback yolunu çalıştırır.
+                        return WebResourceResponse(
+                            "text/plain",
+                            "utf-8",
+                            403,
+                            "Blocked by Makay Browser",
+                            emptyMap(),
+                            EmptyBodyStream()
+                        )
                     }
                     return null
                 }
@@ -812,7 +822,8 @@ fun BrowserWebView(
                     view?.evaluateJavascript(
                         PageBridgeScript.watchers(
                             capture, delayMs, adHide,
-                            viewModel.prefs.trackingProtection.value != TrackingProtection.OFF
+                            viewModel.prefs.trackingProtection.value != TrackingProtection.OFF,
+                            viewModel.prefs.customAdFilters.value
                         ),
                         null
                     )

@@ -55,6 +55,12 @@ class BrowserPreferences private constructor(context: Context) {
     private val _adBlock = MutableStateFlow(prefs.getBoolean("ad_block", true))
     val adBlock: StateFlow<Boolean> = _adBlock.asStateFlow()
 
+    /** User supplied text markers used by network and page-level ad filters. */
+    private val _customAdFilters = MutableStateFlow(
+        prefs.getStringSet("custom_ad_filters", emptySet()).orEmpty().toSet()
+    )
+    val customAdFilters: StateFlow<Set<String>> = _customAdFilters.asStateFlow()
+
     private val _trackingProtection = MutableStateFlow(readTracking())
     val trackingProtection: StateFlow<TrackingProtection> = _trackingProtection.asStateFlow()
 
@@ -160,6 +166,16 @@ class BrowserPreferences private constructor(context: Context) {
     }
 
     fun setAdBlock(v: Boolean) { prefs.edit().putBoolean("ad_block", v).apply(); _adBlock.value = v }
+    fun setCustomAdFilters(filters: Collection<String>) {
+        val cleaned = filters.asSequence()
+            .map { it.trim().removeSurrounding("*").trim() }
+            .filter { it.length in 1..100 }
+            .distinctBy { it.lowercase() }
+            .take(80)
+            .toSet()
+        prefs.edit().putStringSet("custom_ad_filters", cleaned).apply()
+        _customAdFilters.value = cleaned
+    }
     fun setTrackingProtection(level: TrackingProtection) {
         prefs.edit().putString("tracking_protection", level.name)
             .putBoolean("tracker_block", level != TrackingProtection.OFF).apply()

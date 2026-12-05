@@ -101,13 +101,14 @@ object PageBridgeScript {
         captureLogin: Boolean,
         videoAutoplayDelayMs: Int = 1500,
         adHide: Boolean = true,
-        trackingProtection: Boolean = true
+        trackingProtection: Boolean = true,
+        customAdFilters: Collection<String> = emptyList()
     ): String = buildString {
         append(ssoAssist())
         if (trackingProtection) append(PrivacyGuardScript.ENABLE)
         append(VideoLazyPlayScript.enable(videoAutoplayDelayMs))
         append(VideoPlaybackScript.ENABLE)
-        if (adHide) append(AdHideScript.ENABLE)
+        if (adHide) append(AdHideScript.withCustomFilters(customAdFilters))
         if (captureLogin) {
             append("(function(){ if (window.__makayWatch) return; window.__makayWatch = true;")
             append(LOGIN)

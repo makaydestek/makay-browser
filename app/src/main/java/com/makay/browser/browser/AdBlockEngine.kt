@@ -65,15 +65,27 @@ class AdBlockEngine(context: Context) {
         adsEnabled: Boolean,
         level: TrackingProtection,
         isMainFrame: Boolean = false,
-        pageUrl: String? = null
+        pageUrl: String? = null,
+        customFilters: Set<String> = emptySet()
     ): Boolean {
         if (!adsEnabled && level == TrackingProtection.OFF) return false
         val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
         val host = uri.host?.lowercase() ?: return false
-        if (isAllowlisted(host)) return false
         val pageHost = if (isMainFrame) host else runCatching {
             pageUrl?.let { Uri.parse(it).host?.lowercase() }
         }.getOrNull()
+        val pageAllowsAds = !pageHost.isNullOrBlank() && isSiteAllowed(pageHost)
+        // A user-authored match is intentional and may target an allowlisted
+        // media CDN; a site-level exemption still takes precedence.
+        if (adsEnabled && !pageAllowsAds && customFilters.any {
+                it.isNotBlank() && url.contains(it, ignoreCase = true)
+            }
+        ) {
+            _adsBlocked.incrementAndGet()
+            rememberBlocked(host)
+            return true
+        }
+        if (isAllowlisted(host)) return false
         val analytics = matches(host, ANALYTICS)
         val strictTracker = matches(host, STRICT_EXTRA)
         if ((analytics && level != TrackingProtection.OFF) ||
@@ -84,7 +96,7 @@ class AdBlockEngine(context: Context) {
             return true
         }
         if (!adsEnabled || analytics || strictTracker) return false
-        if (!pageHost.isNullOrBlank() && isSiteAllowed(pageHost)) return false
+        if (pageAllowsAds) return false
 
         // Video VAST/IMA — Temel+ (yalnız alt kaynakta yol kalıpları).
         // Ana çerçevede yol kalıpları ("adformat=", "/pagead/" vb.) meşru bir
@@ -195,6 +207,9 @@ class AdBlockEngine(context: Context) {
         val labels = host.split('.')
         for (label in labels) {
             if (label in GAMBLING_HOST_LABELS) return true
+            // Marka adları değişse de kategori belirten reklam alanlarını yakala.
+            if (label.contains("casino") || label.contains("bahis") || label.contains("iddaa") ||
+                label.contains("sportsbook") || label.contains("sports-bet")) return true
             if (GAMBLING_HOST_CONTAINS.any { it in label }) return true
             if (GAMBLING_NUMBERED_BRAND.matches(label)) return true
         }
