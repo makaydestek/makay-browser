@@ -446,6 +446,35 @@ object AdHideScript {
     return null;
   }
 
+  // Genel kisa reklam tespiti: bahis/video sitelerinin 3-5 sn on-reklamlari
+  // cogunlukla ucuncu taraf iframe icinde, taninabilir sinif veya marka
+  // olmadan oynatilir. 60 sn'den kisa, sayfa sitesi disindan gelen oynayan
+  // video (ve her iframe icindeki kisa oynayan video) reklam sayilir.
+  var SHORT_AD_MAX = 60;
+  function isForeignFrame(){
+    try { return window.top !== window && window.top.location.hostname !== location.hostname; }
+    catch (e) { return true; }
+  }
+  function sameSite(host){
+    var h = (location.hostname || '').toLowerCase();
+    return !h || host === h || host.endsWith('.' + h) || h.endsWith('.' + host);
+  }
+  function findShortAdVideo(){
+    try {
+      var foreign = isForeignFrame();
+      var vids = document.querySelectorAll('video');
+      for (var i = 0; i < vids.length; i++) {
+        var v = vids[i];
+        if (!isPlaying(v) || !(v.duration > 0 && v.duration <= SHORT_AD_MAX)) continue;
+        if (foreign) return v;
+        var host = '';
+        try { host = new URL(v.currentSrc || v.src || '').hostname.toLowerCase(); } catch (e) {}
+        if (host && !sameSite(host)) return v;
+      }
+    } catch (e) {}
+    return null;
+  }
+
   var accelerated = null;
   var concealed = null;
   function restoreConcealed(){
@@ -456,7 +485,7 @@ object AdHideScript {
   function trySkip(){
     try {
       var playerAd = findSeparateAdVideo();
-      var v = playerAd || findGamblingAdVideo();
+      var v = playerAd || findGamblingAdVideo() || findShortAdVideo();
       if (concealed && (concealed.video !== playerAd || concealed.source !== playerAd.currentSrc)) {
         restoreConcealed();
       }
