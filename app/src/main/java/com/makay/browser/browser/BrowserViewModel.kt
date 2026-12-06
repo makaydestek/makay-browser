@@ -86,6 +86,7 @@ data class BrowserUiState(
     val secretMode: Boolean = false,
     val addressText: String = "",
     val sheet: BrowserSheet = BrowserSheet.None,
+    val sheetStack: List<BrowserSheet> = emptyList(),
     val findQuery: String = "",
     val findBarVisible: Boolean = false,
     val pageTextCache: String = "",
@@ -340,6 +341,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 // K2: Askıda kalmış geri/ileri talebi bir sonraki WebView'e sıçramasın
                 pendingNav = null,
                 sheet = BrowserSheet.None,
+                sheetStack = emptyList(),
                 findBarVisible = false,
                 webReloadToken = System.currentTimeMillis()
             )
@@ -808,7 +810,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             snack("Önce bir web sayfası açın")
             return
         }
-        _ui.update { it.copy(pendingJs = VideoDetectScript.EXTRACT, sheet = BrowserSheet.None) }
+        _ui.update { it.copy(pendingJs = VideoDetectScript.EXTRACT, sheet = BrowserSheet.None, sheetStack = emptyList()) }
     }
 
     fun consumePendingVideo() {
@@ -874,8 +876,19 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         snack(if (enabled) "Eklenti açıldı" else "Eklenti kapatıldı")
     }
 
-    fun openSheet(sheet: BrowserSheet) = _ui.update { it.copy(sheet = sheet) }
-    fun closeSheet() = _ui.update { it.copy(sheet = BrowserSheet.None) }
+    fun openSheet(sheet: BrowserSheet) = _ui.update { state ->
+        if (state.sheet == sheet) state
+        else if (state.sheet == BrowserSheet.None) state.copy(sheet = sheet, sheetStack = emptyList())
+        else state.copy(sheet = sheet, sheetStack = (state.sheetStack + state.sheet).takeLast(12))
+    }
+
+    fun closeSheet() = _ui.update { state ->
+        val previous = state.sheetStack.lastOrNull()
+        state.copy(
+            sheet = previous ?: BrowserSheet.None,
+            sheetStack = if (previous == null) emptyList() else state.sheetStack.dropLast(1)
+        )
+    }
     fun clearSnackbar() = _ui.update { it.copy(snackbar = null) }
     fun consumePendingLoad() = _ui.update { it.copy(pendingLoadUrl = null) }
     fun consumePendingJs() = _ui.update { it.copy(pendingJs = null) }
@@ -928,7 +941,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 tabs = tabs,
                 addressText = cleaned,
                 pendingLoadUrl = cleaned,
-                sheet = BrowserSheet.None
+                sheet = BrowserSheet.None,
+                sheetStack = emptyList()
             )
         }
     }
@@ -1051,7 +1065,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 pendingLoadUrl = url.ifBlank { null },
                 pageTextCache = "",
                 pageLoadError = null,
-                sheet = BrowserSheet.None
+                sheet = BrowserSheet.None,
+                sheetStack = emptyList()
             )
         }
         persistSession()
@@ -1125,7 +1140,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 recentlyClosedTab = null,
                 pageLoadError = null,
                 pageTextCache = "",
-                sheet = BrowserSheet.None
+                sheet = BrowserSheet.None,
+                sheetStack = emptyList()
             )
         }
         persistSession()
@@ -1139,6 +1155,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 activeTabId = id,
                 addressText = tab.url,
                 sheet = BrowserSheet.None,
+                sheetStack = emptyList(),
                 pageLoadError = null,
                 pageTextCache = "",
                 // K2/O14: Askıda kalmış geri/ileri/tam ekran talebi yeni sekmede uygulanmasın
@@ -1733,13 +1750,14 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 findQuery = query,
                 pendingFind = query,
                 findBarVisible = true,
-                sheet = BrowserSheet.None
+                sheet = BrowserSheet.None,
+                sheetStack = emptyList()
             )
         }
     }
 
     fun openFindBar() {
-        _ui.update { it.copy(findBarVisible = true, sheet = BrowserSheet.None) }
+        _ui.update { it.copy(findBarVisible = true, sheet = BrowserSheet.None, sheetStack = emptyList()) }
     }
 
     fun closeFindBar() {
@@ -1796,7 +1814,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     private fun Int.floorMod(m: Int): Int = ((this % m) + m) % m
 
     fun focusOmnibox() {
-        _ui.update { it.copy(focusOmniboxToken = System.currentTimeMillis(), sheet = BrowserSheet.None) }
+        _ui.update { it.copy(focusOmniboxToken = System.currentTimeMillis(), sheet = BrowserSheet.None, sheetStack = emptyList()) }
     }
 
     fun sharePage(): Intent? {

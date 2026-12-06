@@ -10,13 +10,13 @@ import org.json.JSONArray
  * marka + kampanya metni tabanlı kapsayıcı gizleme ve genişletilmiş atla düğmeleri.
  */
 object AdHideScript {
-    fun withCustomFilters(filters: Collection<String>): String {
+    fun withCustomFilters(filters: Collection<String>, allowedSites: Collection<String> = emptySet()): String {
         val cleaned = filters.map { it.trim().lowercase() }.filter(String::isNotEmpty).distinct()
-        if (cleaned.isEmpty()) return ENABLE
-        return ENABLE.replace(
-            "var USER_FILTERS = [];",
-            "var USER_FILTERS = ${JSONArray(cleaned).toString()};"
-        )
+        val allowed = allowedSites.map { it.trim().lowercase().removePrefix("www.") }
+            .filter(String::isNotEmpty).distinct()
+        return ENABLE
+            .replace("var USER_FILTERS = [];", "var USER_FILTERS = ${JSONArray(cleaned).toString()};")
+            .replace("var ALLOWED_SITES = [];", "var ALLOWED_SITES = ${JSONArray(allowed).toString()};")
     }
 
     const val ENABLE = """
@@ -125,6 +125,15 @@ object AdHideScript {
   var BETTING_BRAND = /\b[a-z0-9-]{3,}bet(?:\d+)?\b/i;
   var AD_CONTEXT_TEXT = /(?:\bad\b|advert|reklam|sponsor|promo|bonus|visit\s+advertiser|reklamveren|çekiliş|cekilis|lottery|raffle)/i;
   var USER_FILTERS = [];
+  var ALLOWED_SITES = [];
+  function isAdBlockingAllowed(){
+    var host = (location.hostname || '').toLowerCase();
+    try { if (window.top !== window) host = window.top.location.hostname.toLowerCase(); } catch (e) {
+      try { host = new URL(document.referrer).hostname.toLowerCase() || host; } catch (e2) {}
+    }
+    return !ALLOWED_SITES.some(function(site){ return host === site || host.endsWith('.' + site); });
+  }
+  if (!isAdBlockingAllowed()) return;
   function hasUserFilter(text){
     var value = (text || '').toString().toLowerCase();
     for (var i = 0; i < USER_FILTERS.length; i++) {
@@ -478,7 +487,7 @@ object AdHideScript {
     } catch(e){}
   }
   // Ad skip controls can appear between the old 400 ms polling ticks.
-  setInterval(trySkip, 120);
+  setInterval(trySkip, window === window.top ? 120 : 350);
   document.addEventListener('loadeddata', trySkip, true);
   document.addEventListener('playing', trySkip, true);
   document.addEventListener('loadstart', function(e){

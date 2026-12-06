@@ -2,6 +2,7 @@ package com.makay.browser.ui
 
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import androidx.webkit.ScriptHandler
 import com.makay.browser.password.passwordOrigin
 
 import android.Manifest
@@ -54,6 +55,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.makay.browser.browser.BrowserOauthFlow
 import com.makay.browser.browser.BrowserViewModel
+import com.makay.browser.browser.AdHideScript
 import com.makay.browser.browser.DownloadHelper
 import com.makay.browser.browser.MakayJsBridge
 import com.makay.browser.browser.PageBridgeScript
@@ -122,8 +124,11 @@ fun BrowserWebView(
 ) {
     val context = LocalContext.current
     val activity = context as? ComponentActivity
+    val customAdFilters by viewModel.prefs.customAdFilters.collectAsState()
+    val adBlockingEnabled by viewModel.prefs.adBlock.collectAsState()
     val holder = remember { WebViewChromeBridge() }
     val bridges = remember { mutableMapOf<String, MakayJsBridge>() }
+    val adDocumentStartScripts = remember { mutableMapOf<WebView, ScriptHandler>() }
     // D4: Yeni WebView ilk loadUrl'i zaten attı — pendingLoadUrl efekti
     // aynı URL'yi ikinci kez yüklemesin (çift istek / çift geçmiş girdisi).
     val freshLoadUrls = remember { mutableMapOf<String, String>() }
@@ -133,6 +138,19 @@ fun BrowserWebView(
             onSaveState = { id, bundle -> viewModel.saveWebViewState(id, bundle) },
             onDestroyed = { id -> viewModel.unmarkWebViewLive(id) }
         )
+    }
+
+    fun updateAdDocumentStartScript(webView: WebView) {
+        adDocumentStartScripts.remove(webView)?.remove()
+        if (!adBlockingEnabled || !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+        val script = AdHideScript.withCustomFilters(customAdFilters, viewModel.adBlock.siteAllowlist())
+        runCatching {
+            adDocumentStartScripts[webView] = WebViewCompat.addDocumentStartJavaScript(
+                webView,
+                script,
+                setOf("*")
+            )
+        }
     }
     val containerRef = remember { arrayOfNulls<FrameLayout>(1) }
     // O14: Bir önceki aktif sekme — çıkan sekmenin CSS kilidi bırakılsın
@@ -259,6 +277,8 @@ fun BrowserWebView(
             runCatching { fileLauncher.unregister() }
             runCatching { permLauncher.unregister() }
             pool.destroyAll()
+            adDocumentStartScripts.values.forEach { runCatching { it.remove() } }
+            adDocumentStartScripts.clear()
             bridges.clear()
             viewModel.clearLiveWebViews()
         }
@@ -895,6 +915,10 @@ fun BrowserWebView(
                 }
             }
 
+            // Kuralların ana belge açıldıktan sonra değil, reklam iframe'leri de
+            // dahil her çerçevede ilk script'ten önce hazır olması için.
+            updateAdDocumentStartScript(this)
+
             val restored = viewModel.takeWebViewState(tab)
             if (restored != null && restoreState(restored) != null) {
                 // Bundle / LRU evict sonrası geçmiş
@@ -989,8 +1013,16 @@ fun BrowserWebView(
 
     LaunchedEffect(openTabIds) {
         pool.destroyMissing(openTabIds)
+        val liveViews = pool.all().toSet()
+        adDocumentStartScripts.keys.filter { it !in liveViews }.toList().forEach { stale ->
+            adDocumentStartScripts.remove(stale)?.let { runCatching { it.remove() } }
+        }
         val staleLive = viewModel.liveWebViewIds() - openTabIds
         staleLive.forEach { viewModel.unmarkWebViewLive(it) }
+    }
+
+    LaunchedEffect(customAdFilters, adBlockingEnabled, reloadToken, tabId) {
+        pool.all().forEach(::updateAdDocumentStartScript)
     }
 
     LaunchedEffect(tabId) {

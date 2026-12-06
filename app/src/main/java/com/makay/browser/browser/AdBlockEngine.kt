@@ -5,6 +5,12 @@ import android.net.Uri
 import com.makay.browser.data.TrackingProtection
 import java.util.concurrent.ConcurrentHashMap
 
+internal object UserAdFilterMatcher {
+    fun matches(value: String, filters: Collection<String>): Boolean = filters.any { filter ->
+        filter.isNotBlank() && value.contains(filter, ignoreCase = true)
+    }
+}
+
 /**
  * Yerleşik reklam / izleyici engelleme.
  *
@@ -77,10 +83,7 @@ class AdBlockEngine(context: Context) {
         val pageAllowsAds = !pageHost.isNullOrBlank() && isSiteAllowed(pageHost)
         // A user-authored match is intentional and may target an allowlisted
         // media CDN; a site-level exemption still takes precedence.
-        if (adsEnabled && !pageAllowsAds && customFilters.any {
-                it.isNotBlank() && url.contains(it, ignoreCase = true)
-            }
-        ) {
+        if (adsEnabled && !pageAllowsAds && UserAdFilterMatcher.matches(url, customFilters)) {
             _adsBlocked.incrementAndGet()
             rememberBlocked(host)
             return true
@@ -160,6 +163,9 @@ class AdBlockEngine(context: Context) {
             siteAllowlistPrefs.edit().putStringSet(SITE_ALLOWLIST_KEY, updated).apply()
         }
     }
+
+    fun siteAllowlist(): Set<String> = siteAllowlistPrefs
+        .getStringSet(SITE_ALLOWLIST_KEY, emptySet()).orEmpty().toSet()
 
     private fun normalizeHost(host: String): String = host.trim().lowercase()
         .removePrefix("https://").removePrefix("http://").substringBefore('/')
