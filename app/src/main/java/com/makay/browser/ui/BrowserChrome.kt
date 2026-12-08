@@ -336,9 +336,15 @@ internal fun TopAddressBar(
                         value = if (editing) fieldValue else TextFieldValue(displayValue),
                         onValueChange = {
                             editing = true
-                            pendingSelectAll = false
-                            fieldValue = it
-                            onAddress(it.text)
+                            if (pendingSelectAll && it.text == fieldValue.text) {
+                                // Android TextField ilk dokunuşta imleç seçimini de bildirir.
+                                // Bu geçici seçim, tam-adres seçimini ezmesin; kullanıcı yazmaya
+                                // başladığında (metin değişince) normal düzenleme devam eder.
+                            } else {
+                                pendingSelectAll = false
+                                fieldValue = it
+                                onAddress(it.text)
+                            }
                         },
                         modifier = Modifier
                             .weight(1f)
