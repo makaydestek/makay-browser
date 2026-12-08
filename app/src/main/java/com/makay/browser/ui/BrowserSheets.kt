@@ -109,6 +109,8 @@ internal fun TabsSheet(
     val browserState by vm.ui.collectAsState()
     var tabQuery by remember { mutableStateOf("") }
     var groupByDomain by remember { mutableStateOf(false) }
+    var listView by remember { mutableStateOf(false) }
+    var confirmCloseAll by remember { mutableStateOf(false) }
     val filteredTabs = remember(tabs, tabQuery, groupByDomain) {
         val query = tabQuery.trim()
         val matches = tabs.filter { query.isBlank() || it.title.contains(query, true) || it.url.contains(query, true) }
@@ -126,7 +128,7 @@ internal fun TabsSheet(
                 fontSize = 20.sp
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = vm::closeAllTabs) { Text("Tümünü kapat") }
+                TextButton(onClick = { confirmCloseAll = true }) { Text("Tümünü kapat") }
                 IconButton(onClick = { vm.newTab() }) {
                     Icon(Icons.Default.Add, contentDescription = "Yeni sekme")
                 }
@@ -146,15 +148,20 @@ internal fun TabsSheet(
             singleLine = true,
             label = { Text("Açık sekmelerde ara") }
         )
-        TextButton(onClick = { groupByDomain = !groupByDomain }) {
-            Text(if (groupByDomain) "Alan adına göre sıralanıyor · değiştir" else "Alan adına göre sırala")
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            TextButton(onClick = { groupByDomain = !groupByDomain }, modifier = Modifier.weight(1f)) {
+                Text(if (groupByDomain) "Alan adı ✓" else "Alan adına göre", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            TextButton(onClick = { listView = !listView }, modifier = Modifier.weight(1f)) {
+                Text(if (listView) "Liste görünümü" else "Izgara görünümü", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
         if (browserState.recentlyClosedTab != null) {
             TextButton(onClick = vm::undoCloseTab) { Text("Son kapatılan sekmeyi geri aç") }
         }
         // Samsung tarzı 2 sütun ızgara
         LazyVerticalGrid(
-            columns = GridCells.Fixed(2),
+            columns = GridCells.Fixed(if (listView) 1 else 2),
             verticalArrangement = Arrangement.spacedBy(10.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier
@@ -162,21 +169,21 @@ internal fun TabsSheet(
                 .heightIn(max = 480.dp)
         ) {
             if (filteredTabs.isEmpty()) {
-                item(span = { GridItemSpan(2) }) { Text("Eşleşen sekme bulunamadı.", Modifier.padding(12.dp)) }
+                item(span = { GridItemSpan(if (listView) 1 else 2) }) { Text("Eşleşen sekme bulunamadı.", Modifier.padding(12.dp)) }
             } else if (groupByDomain) {
                 filteredTabs.groupBy { UrlUtils.displayHost(it.url).ifBlank { "Yeni sekme" } }
                     .toSortedMap(String.CASE_INSENSITIVE_ORDER)
                     .forEach { (domain, domainTabs) ->
-                        item(span = { GridItemSpan(2) }) {
+                        item(span = { GridItemSpan(if (listView) 1 else 2) }) {
                             Text(domain, fontWeight = FontWeight.SemiBold, color = MakayPrimary, modifier = Modifier.padding(top = 6.dp))
                         }
                         items(domainTabs, key = { it.id }) { t ->
-                            TabPreviewCard(t, t.id == activeId, swipeDismissThreshold, vm)
+                            TabPreviewCard(t, t.id == activeId, swipeDismissThreshold, vm, listView)
                         }
                     }
             } else {
                 items(filteredTabs, key = { it.id }) { t ->
-                    TabPreviewCard(t, t.id == activeId, swipeDismissThreshold, vm)
+                    TabPreviewCard(t, t.id == activeId, swipeDismissThreshold, vm, listView)
                 }
             }
         }
@@ -185,6 +192,17 @@ internal fun TabsSheet(
             if (secret) vm.toggleSecretMode(false) else onEnterSecret()
         }) { Text(if (secret) "Gizli modu kapat" else "Gizli moda geç") }
     }
+    if (confirmCloseAll) {
+        AlertDialog(
+            onDismissRequest = { confirmCloseAll = false },
+            title = { Text("Tüm sekmeler kapatılsın mı?") },
+            text = { Text("Açık olan ${tabs.size} sekmenin tamamı kapatılacak.") },
+            confirmButton = {
+                TextButton(onClick = { confirmCloseAll = false; vm.closeAllTabs() }) { Text("Tümünü kapat") }
+            },
+            dismissButton = { TextButton(onClick = { confirmCloseAll = false }) { Text("İptal") } }
+        )
+    }
 }
 
 @Composable
@@ -192,14 +210,15 @@ private fun TabPreviewCard(
     tab: BrowserTab,
     active: Boolean,
     swipeDismissThreshold: Float,
-    vm: BrowserViewModel
+    vm: BrowserViewModel,
+    listView: Boolean
 ) {
     var swipeOffset by remember(tab.id) { mutableFloatStateOf(0f) }
     val animatedSwipeOffset by animateFloatAsState(swipeOffset, label = "tab-swipe")
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .height(120.dp)
+            .height(if (listView) 96.dp else 120.dp)
             .pointerInput(tab.id) {
                 detectHorizontalDragGestures(
                     onHorizontalDrag = { change, dragAmount ->
@@ -225,8 +244,9 @@ private fun TabPreviewCard(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(UrlUtils.faviconLetter(tab.title, tab.url), fontWeight = FontWeight.Bold,
                     color = MakayPrimary, modifier = Modifier.weight(1f))
-                Icon(Icons.Default.Close, contentDescription = "Kapat",
-                    modifier = Modifier.size(18.dp).clickable { vm.closeTab(tab.id) })
+                IconButton(onClick = { vm.closeTab(tab.id) }) {
+                    Icon(Icons.Default.Close, contentDescription = "${tab.title.ifBlank { "Sekme" }} sekmesini kapat")
+                }
             }
             Spacer(Modifier.height(8.dp))
             Text(tab.title.ifBlank { "Yeni sekme" }, maxLines = 2,

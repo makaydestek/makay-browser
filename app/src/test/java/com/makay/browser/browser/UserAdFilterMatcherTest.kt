@@ -12,6 +12,13 @@ class UserAdFilterMatcherTest {
     }
 
     @Test
+    fun supportsWildcardBrandFilters() {
+        assertTrue(UserAdFilterMatcher.matches("Multwin 2.000 TL bonus", setOf("*Multwin*")))
+        assertTrue(UserAdFilterMatcher.matches("cdn.example/ad/B20/video.m3u8", setOf("*/ad/*")))
+        assertFalse(UserAdFilterMatcher.matches("Meritbet bonus", setOf("*Multwin*")))
+    }
+
+    @Test
     fun blankTermsNeverMatchAndUnrelatedContentPasses() {
         assertFalse(UserAdFilterMatcher.matches("https://video.example/watch", setOf("", "   ")))
         assertFalse(UserAdFilterMatcher.matches("https://video.example/watch", setOf("B20", "Meritbet")))

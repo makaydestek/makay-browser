@@ -6,8 +6,14 @@ import com.makay.browser.data.TrackingProtection
 import java.util.concurrent.ConcurrentHashMap
 
 internal object UserAdFilterMatcher {
-    fun matches(value: String, filters: Collection<String>): Boolean = filters.any { filter ->
-        filter.isNotBlank() && value.contains(filter, ignoreCase = true)
+    fun matches(value: String, filters: Collection<String>): Boolean = filters.any { raw ->
+        val filter = raw.trim()
+        if (filter.isBlank()) return@any false
+        if ('*' !in filter) return@any value.contains(filter, ignoreCase = true)
+        runCatching {
+            val pattern = filter.split('*').joinToString(".*") { Regex.escape(it) }
+            Regex(pattern, RegexOption.IGNORE_CASE).containsMatchIn(value)
+        }.getOrDefault(false)
     }
 }
 

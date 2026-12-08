@@ -28,12 +28,16 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -92,6 +96,8 @@ fun BookmarksBrowserSheet(vm: BrowserViewModel, bookmarks: List<BookmarkEntity>)
     var newFolderName by remember { mutableStateOf("") }
     var moveTarget by remember { mutableStateOf("") }
     var orderedIds by remember { mutableStateOf<List<Long>>(emptyList()) }
+    var bookmarkQuery by remember { mutableStateOf("") }
+    var editingBookmark by remember { mutableStateOf<BookmarkEntity?>(null) }
 
     val folders = remember(bookmarks) {
         bookmarks.map { it.normalizedFolder() }
@@ -118,6 +124,16 @@ fun BookmarksBrowserSheet(vm: BrowserViewModel, bookmarks: List<BookmarkEntity>)
             val rest = visibleLinksBase.filter { it.id !in orderedIds.toSet() }
             fromOrder + rest
         }
+    }
+    val searchedLinks = remember(visibleLinks, bookmarkQuery) {
+        val query = bookmarkQuery.trim()
+        if (query.isBlank()) visibleLinks else visibleLinks.filter {
+            it.title.contains(query, ignoreCase = true) || it.url.contains(query, ignoreCase = true)
+        }
+    }
+    val visibleFolders = remember(folders, bookmarkQuery) {
+        val query = bookmarkQuery.trim()
+        if (query.isBlank()) folders else folders.filter { it.contains(query, ignoreCase = true) }
     }
     val linksState = rememberUpdatedState(visibleLinks)
     val folderCounts = remember(bookmarks) {
@@ -168,7 +184,7 @@ fun BookmarksBrowserSheet(vm: BrowserViewModel, bookmarks: List<BookmarkEntity>)
                 count = selectedIds.size,
                 onClose = { exitSelection() },
                 onSelectAll = {
-                    selectedIds = visibleLinks.map { it.id }.toSet()
+                    selectedIds = searchedLinks.map { it.id }.toSet()
                 },
                 onMove = {
                     moveTarget = currentFolder ?: ""
@@ -217,6 +233,21 @@ fun BookmarksBrowserSheet(vm: BrowserViewModel, bookmarks: List<BookmarkEntity>)
                     Text("Aktar")
                 }
             }
+            OutlinedTextField(
+                value = bookmarkQuery,
+                onValueChange = { bookmarkQuery = it },
+                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                singleLine = true,
+                label = { Text("Yer imlerinde ara") },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (bookmarkQuery.isNotEmpty()) {
+                        IconButton(onClick = { bookmarkQuery = "" }) {
+                            Icon(Icons.Default.Close, contentDescription = "Aramayı temizle")
+                        }
+                    }
+                }
+            )
             Row(
                 Modifier.fillMaxWidth().padding(bottom = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -247,20 +278,31 @@ fun BookmarksBrowserSheet(vm: BrowserViewModel, bookmarks: List<BookmarkEntity>)
         }
 
         LazyColumn(Modifier.heightIn(max = 480.dp)) {
+            if (searchedLinks.isEmpty() && (currentFolder != null || bookmarkQuery.isNotBlank())) {
+                item(key = "bookmark-search-empty") {
+                    Text(
+                        if (bookmarkQuery.isNotBlank()) "Aramayla eşleşen yer imi bulunamadı" else "Bu klasörde yer imi yok",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp)
+                    )
+                }
+            }
             // Sayfalar
-            items(visibleLinks, key = { "b-${it.id}" }) { bookmark ->
+            items(searchedLinks, key = { "b-${it.id}" }) { bookmark ->
                 val accum = remember(bookmark.id) { floatArrayOf(0f) }
                 BookmarkLinkRow(
                     bookmark = bookmark,
                     selected = bookmark.id in selectedIds,
                     selectionMode = selectionMode,
                     onOpen = { vm.openBookmark(bookmark) },
+                    onOpenInNewTab = { vm.newTab(bookmark.url) },
+                    onEdit = { editingBookmark = bookmark },
                     onLongPress = {
                         if (selectionMode) toggleSelect(bookmark.id)
                         else enterSelection(bookmark.id)
                     },
                     onToggle = { toggleSelect(bookmark.id) },
-                    dragModifier = if (!selectionMode) {
+                    dragModifier = if (!selectionMode && bookmarkQuery.isBlank()) {
                         Modifier.pointerInput(bookmark.id) {
                             detectDragGesturesAfterLongPress(
                                 onDragStart = { accum[0] = 0f },
@@ -292,7 +334,7 @@ fun BookmarksBrowserSheet(vm: BrowserViewModel, bookmarks: List<BookmarkEntity>)
             }
 
             // Kökte klasörler (Samsung: klasörler altta, › ile)
-            if (currentFolder == null && folders.isNotEmpty()) {
+            if (currentFolder == null && visibleFolders.isNotEmpty()) {
                 if (visibleLinks.isNotEmpty()) {
                     item(key = "sep-folders") {
                         Text(
@@ -304,7 +346,7 @@ fun BookmarksBrowserSheet(vm: BrowserViewModel, bookmarks: List<BookmarkEntity>)
                         )
                     }
                 }
-                items(folders, key = { "f-$it" }) { name ->
+                items(visibleFolders, key = { "f-$it" }) { name ->
                     FolderRow(
                         name = name,
                         count = folderCounts[name] ?: 0,
@@ -317,6 +359,17 @@ fun BookmarksBrowserSheet(vm: BrowserViewModel, bookmarks: List<BookmarkEntity>)
                 }
             }
         }
+    }
+
+    editingBookmark?.let { bookmark ->
+        EditBookmarkDialog(
+            bookmark = bookmark,
+            onDismiss = { editingBookmark = null },
+            onSave = { title, url ->
+                vm.updateBookmark(bookmark, title, url)
+                editingBookmark = null
+            }
+        )
     }
 
     if (showMoveDialog) {
@@ -423,11 +476,14 @@ private fun BookmarkLinkRow(
     selected: Boolean,
     selectionMode: Boolean,
     onOpen: () -> Unit,
+    onOpenInNewTab: () -> Unit,
+    onEdit: () -> Unit,
     onLongPress: () -> Unit,
     onToggle: () -> Unit,
     dragModifier: Modifier = Modifier
 ) {
     val isTv = LocalContext.current.isLeanbackTv()
+    var showMenu by remember(bookmark.id) { mutableStateOf(false) }
     Row(
         Modifier
             .fillMaxWidth()
@@ -480,14 +536,47 @@ private fun BookmarkLinkRow(
             )
         }
         if (!selectionMode) {
-            Icon(
-                Icons.Default.DragHandle,
-                contentDescription = "Sürükle",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                modifier = Modifier.size(22.dp)
-            )
+            Icon(Icons.Default.DragHandle, contentDescription = "Uzun basıp sıralayın",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f), modifier = Modifier.size(22.dp))
+            Box {
+                IconButton(onClick = { showMenu = true }) {
+                    Icon(Icons.Default.MoreVert, contentDescription = "Yer imi seçenekleri")
+                }
+                DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                    DropdownMenuItem(text = { Text("Yeni sekmede aç") }, onClick = { showMenu = false; onOpenInNewTab() })
+                    DropdownMenuItem(text = { Text("Düzenle") }, onClick = { showMenu = false; onEdit() })
+                }
+            }
         }
     }
+}
+
+@Composable
+private fun EditBookmarkDialog(
+    bookmark: BookmarkEntity,
+    onDismiss: () -> Unit,
+    onSave: (String, String) -> Unit
+) {
+    var title by remember(bookmark.id) { mutableStateOf(bookmark.title) }
+    var url by remember(bookmark.id) { mutableStateOf(bookmark.url) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Yer imini düzenle") },
+        text = {
+            Column {
+                OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Ad") }, singleLine = true)
+                OutlinedTextField(value = url, onValueChange = { url = it }, label = { Text("Web adresi") }, singleLine = true)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val value = url.trim()
+                if (title.isNotBlank() && value.startsWith("http://", true).not() && value.startsWith("https://", true).not()) return@TextButton
+                if (title.isNotBlank() && value.isNotBlank()) onSave(title.trim(), value)
+            }) { Text("Kaydet") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("İptal") } }
+    )
 }
 
 @Composable

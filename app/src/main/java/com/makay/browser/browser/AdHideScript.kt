@@ -137,7 +137,15 @@ object AdHideScript {
   function hasUserFilter(text){
     var value = (text || '').toString().toLowerCase();
     for (var i = 0; i < USER_FILTERS.length; i++) {
-      if (USER_FILTERS[i] && value.indexOf(USER_FILTERS[i]) >= 0) return true;
+      var filter = (USER_FILTERS[i] || '').toString().toLowerCase();
+      if (!filter) continue;
+      if (filter.indexOf('*') < 0 && value.indexOf(filter) >= 0) return true;
+      if (filter.indexOf('*') >= 0) {
+        var pattern = filter.split('*').map(function(part){
+          return part.replace(/[.*+?^{}()|[\]\\]/g, '\\$&');
+        }).join('.*');
+        try { if (new RegExp(pattern).test(value)) return true; } catch (e) {}
+      }
     }
     return false;
   }
@@ -446,11 +454,10 @@ object AdHideScript {
     return null;
   }
 
-  // Genel kisa reklam tespiti: bahis/video sitelerinin 3-5 sn on-reklamlari
-  // cogunlukla ucuncu taraf iframe icinde, taninabilir sinif veya marka
-  // olmadan oynatilir. 60 sn'den kisa, sayfa sitesi disindan gelen oynayan
-  // video (ve her iframe icindeki kisa oynayan video) reklam sayilir.
-  var SHORT_AD_MAX = 60;
+    // Kısa üçüncü taraf videolar (özellikle 3-5 sn bahis pre-roll'ları) için
+    // ad adı/markası olmayan son çare. 60 sn sınırı gerçek kısa içerikleri de
+    // hızlandırdığı için yalnızca 12 sn altındaki klipleri kapsa.
+    var SHORT_AD_MAX = 12;
   function isForeignFrame(){
     try { return window.top !== window && window.top.location.hostname !== location.hostname; }
     catch (e) { return true; }
@@ -490,7 +497,8 @@ object AdHideScript {
         restoreConcealed();
       }
       if (accelerated && (accelerated.video !== v || accelerated.source !== v.currentSrc)) {
-        if (accelerated.video.playbackRate === 16) accelerated.video.playbackRate = accelerated.rate;
+          if (accelerated.video.playbackRate >= 8) accelerated.video.playbackRate = accelerated.rate;
+          if (accelerated.video.muted === true) accelerated.video.muted = accelerated.muted;
         accelerated = null;
       }
       var source = v ? v.currentSrc : null;
@@ -503,14 +511,19 @@ object AdHideScript {
       }
       if (v.duration && isFinite(v.duration) && v.duration > 0 && v.duration < 180) {
         try {
-          if (v.currentTime < v.duration - 0.15) v.currentTime = Math.max(0, v.duration - 0.05);
+          if (v.currentTime < v.duration - 0.15) {
+            try { v.fastSeek(Math.max(0, v.duration - 0.05)); }
+            catch (seekError) { v.currentTime = Math.max(0, v.duration - 0.05); }
+          }
         } catch(e){}
       }
       try {
         if (!accelerated && !v.paused && !v.ended && v.playbackRate < 8) {
           var rate = v.playbackRate;
           v.playbackRate = 16;
-          accelerated = {video: v, source: v.currentSrc, rate: rate};
+          var muted = v.muted;
+          v.muted = true;
+          accelerated = {video: v, source: v.currentSrc, rate: rate, muted: muted};
         }
       } catch(e){}
     } catch(e){}

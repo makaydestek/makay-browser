@@ -1392,6 +1392,26 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         moveBookmarks(listOf(item.id), folder)
     }
 
+    fun updateBookmark(item: BookmarkEntity, title: String, url: String) {
+        val cleanTitle = title.trim()
+        val cleanUrl = url.trim()
+        if (cleanTitle.isBlank() || !(cleanUrl.startsWith("https://", true) || cleanUrl.startsWith("http://", true))) {
+            snack("Geçerli bir ad ve http/https adresi girin")
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val existing = db.bookmarks().find(cleanUrl, item.secretOnly)
+                require(existing == null || existing.id == item.id) { "Bu adres zaten yer imlerinde var" }
+                db.bookmarks().update(item.copy(title = cleanTitle, url = cleanUrl))
+            }.onSuccess {
+                snack("Yer imi güncellendi")
+            }.onFailure { error ->
+                snack(error.message?.takeIf(String::isNotBlank) ?: "Yer imi güncellenemedi")
+            }
+        }
+    }
+
     fun moveBookmarks(ids: List<Long>, folder: String) {
         val name = folder.trim().ifBlank { "Genel" }
         if (ids.isEmpty()) return
