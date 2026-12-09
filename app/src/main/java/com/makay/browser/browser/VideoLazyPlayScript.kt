@@ -37,10 +37,32 @@ object VideoLazyPlayScript {
     var t = dipTimers.get(v);
     if (t) { clearTimeout(t); dipTimers.delete(v); }
   }
+  function isMiniPlayer(v){
+    try {
+      if (document.pictureInPictureElement === v) return true;
+      var p = v;
+      for (var depth = 0; p && depth < 7; depth++, p = p.parentElement) {
+        var cls = '';
+        try { cls = (p.className && p.className.toString ? p.className.toString() : '') + ' ' +
+          (p.id || '') + ' ' + (p.getAttribute('aria-label') || '') + ' ' + (p.getAttribute('title') || ''); } catch (eC) {}
+        var miniName = /mini.?player|picture.?in.?picture|floating.?player|sticky.?player|video.?pip/i.test(cls);
+        var position = '';
+        try { position = window.getComputedStyle(p).position || ''; } catch (eS) {}
+        if (!miniName && position !== 'fixed' && position !== 'sticky') continue;
+        var r = v.getBoundingClientRect();
+        var visibleWidth = Math.min(r.right, window.innerWidth) - Math.max(r.left, 0);
+        var visibleHeight = Math.min(r.bottom, window.innerHeight) - Math.max(r.top, 0);
+        return visibleWidth >= 32 && visibleHeight >= 24;
+      }
+    } catch (e) {}
+    return false;
+  }
   // 3: Döndürme / sekme geçişinde viewport anlık küçüldüğü için IntersectionObserver
   // oranı 0.65'in altına düşüyordu — hemen pause + allowed silmek, dönüşte DELAY_MS
   // kadar (varsayılan 2 sn) duraklamaya yol açıyordu. Dip olayı gecikmeli ele alınır:
-  // 500 ms sonra hâlâ ekranda değilse duraklat; allowed SİLİNMEZ ki görünürlük
+  // Mini-player dönüşümüne zaman tanımak için 900 ms sonra hâlâ görünmüyorsa
+  // duraklat. Sticky/fixed veya PiP oyuncuları görünürlük oranından bağımsız korunur.
+  // allowed SİLİNMEZ ki görünürlük
   // geri geldiğinde armPlay anında oynatsın.
   function dipPause(v){
     if (dipTimers.has(v)) return;
@@ -56,8 +78,8 @@ object VideoLazyPlayScript {
           frac = (x * y) / (w * h);
         }
       } catch (e) { return; }
-      if (frac < 0.6) pauseVideo(v);
-    }, 500));
+      if (frac < 0.6 && !isMiniPlayer(v)) pauseVideo(v);
+    }, 900));
   }
   function armPlay(v){
     if (!v || DELAY_MS <= 0) return;
