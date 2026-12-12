@@ -54,7 +54,7 @@ internal fun SettingsSectionTitle(text: String) {
         fontWeight = FontWeight.SemiBold,
         fontSize = 13.sp,
         color = MakayPrimary,
-        modifier = Modifier.padding(top = 16.dp, bottom = 8.dp)
+        modifier = Modifier.padding(top = 20.dp, bottom = 8.dp)
     )
 }
 
@@ -70,6 +70,47 @@ private fun SettingsGroupCard(content: @Composable ColumnScope.() -> Unit) {
     ) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), content = content)
     }
+}
+
+@Composable
+private fun SettingsNote(text: String) {
+    Text(
+        text,
+        fontSize = 12.sp,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 2.dp, bottom = 8.dp)
+    )
+}
+
+@Composable
+private fun SettingsSliderRow(
+    title: String,
+    note: String?,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    steps: Int,
+    onChange: (Float) -> Unit
+) {
+    Column(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 2.dp)) {
+        Text(title, fontWeight = FontWeight.Medium, fontSize = 16.sp)
+        if (!note.isNullOrBlank()) SettingsNote(note)
+        Slider(value = value, onValueChange = onChange, valueRange = range, steps = steps)
+    }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+}
+
+@Composable
+private fun SettingsInfoRow(label: String, value: String) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(label, fontWeight = FontWeight.Medium, fontSize = 16.sp)
+        Text(value, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
 }
 
 @Composable
@@ -231,46 +272,49 @@ internal fun SettingsSheet(
         else emptyList()
     }
 
-    LazyColumn(
-        Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(0.dp)
-    ) {
+    LazyColumn(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
         item {
-            Text("Ayarlar", fontWeight = FontWeight.Bold, fontSize = 24.sp)
+            Text(
+                "Ayarlar",
+                fontWeight = FontWeight.Bold,
+                fontSize = 24.sp,
+                modifier = Modifier.padding(bottom = 4.dp)
+            )
         }
 
-        item { SettingsSectionTitle("Ana sayfa") }
+        // Genel: başlangıç, arama ve varsayılan tarayıcı
+        item { SettingsSectionTitle("Genel") }
         item {
             SettingsGroupCard {
                 SettingsNavRow("Ana sayfa adresi", homePage) { showHomeEditor = true }
-                SettingsNavRow(
-                    "Ana sayfaya git",
-                    "Ev (⌂) düğmesi de aynı adresi açar"
-                ) { onGoHome() }
+                SettingsNavRow("Ana sayfaya git", "Ev (⌂) düğmesi de aynı adresi açar") {
+                    onGoHome()
+                }
                 SwitchRow("Hızlı erişim ana sayfası", quickAccessHome, onQuickAccessHome)
-                Text(
+                SettingsNote(
                     if (quickAccessHome) {
                         "Ev düğmesi boş hızlı erişim ızgarasını açar. Kayıtlı adres durur; anahtarı kapatınca yeniden yüklenir."
                     } else {
                         "Ev düğmesi kayıtlı adresi açar. Uygulama kapanınca sekmeler temizlenir."
-                    },
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 8.dp)
+                    }
                 )
-                SwitchRow("Yer imi çubuğu", bookmarkBar, onBookmarkBar)
-            }
-        }
-
-        item { SettingsSectionTitle("Temel") }
-        item {
-            SettingsGroupCard {
                 SettingsNavRow("Arama motoru", searchEngine.label) {
                     val next = SearchEngine.entries.let { e ->
                         e[(e.indexOf(searchEngine) + 1) % e.size]
                     }
                     onEngine(next)
                 }
+                SettingsNavRow(
+                    "Varsayılan tarayıcı",
+                    if (isDefaultBrowser) "Makay Browser" else "Ayarla"
+                ) { onSetDefaultBrowser() }
+            }
+        }
+
+        // Görünüm: tema, metin ve sayfa düzeni
+        item { SettingsSectionTitle("Görünüm") }
+        item {
+            SettingsGroupCard {
                 SettingsNavRow(
                     "Tema",
                     when (themeMode) {
@@ -284,40 +328,24 @@ internal fun SettingsSheet(
                     }
                     onTheme(next)
                 }
-                SettingsNavRow(
-                    "Varsayılan tarayıcı",
-                    if (isDefaultBrowser) "Makay Browser" else "Ayarla"
-                ) { onSetDefaultBrowser() }
-            }
-        }
-
-        item { SettingsSectionTitle("Tarayıcı bileşeni") }
-        item {
-            SettingsGroupCard {
-                val webViewLabel = webViewPackage?.let { "${it.packageName} · ${it.versionName}" }
-                    ?: "Android sistem bileşeni"
-                SettingsNavRow("WebView sürümü", webViewLabel) {
-                    val packageName = webViewPackage?.packageName ?: return@SettingsNavRow
-                    val market = android.content.Intent(
-                        android.content.Intent.ACTION_VIEW,
-                        android.net.Uri.parse("market://details?id=$packageName")
-                    )
-                    runCatching { context.startActivity(market) }.onFailure {
-                        context.startActivity(android.content.Intent(
-                            android.content.Intent.ACTION_VIEW,
-                            android.net.Uri.parse("https://play.google.com/store/apps/details?id=$packageName")
-                        ))
-                    }
-                }
-                Text(
-                    "Sayfa uyumluluğu Android System WebView güncellemelerine bağlıdır. Güncel tutmak bazı görüntüleme ve güvenlik sorunlarını çözebilir.",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 8.dp)
+                SwitchRow("Koyu tema zorla", forceDark, onDark)
+                SettingsSliderRow(
+                    title = "Metin boyutu %$textZoom",
+                    note = null,
+                    value = textZoom.toFloat(),
+                    range = 50f..200f,
+                    steps = 14,
+                    onChange = { onTextZoom(it.toInt()) }
+                )
+                SwitchRow("Yer imi çubuğu", bookmarkBar, onBookmarkBar)
+                SwitchRow("Yukarı / aşağı kaydırma düğmeleri", scrollButtons, onScrollButtons)
+                SettingsNote(
+                    "Açıkken sayfada aşağı kaydırınca sağ altta yukarı ve aşağı düğmeleri görünür."
                 )
             }
         }
 
+        // Gizlilik ve güvenlik
         item { SettingsSectionTitle("Gizlilik ve güvenlik") }
         item {
             SettingsGroupCard {
@@ -333,7 +361,7 @@ internal fun SettingsSheet(
                 Text(
                     "Akıllı izleme engelleme",
                     fontWeight = FontWeight.Medium,
-                    modifier = Modifier.padding(top = 8.dp)
+                    modifier = Modifier.padding(top = 12.dp)
                 )
                 TrackingLevelPicker(trackingProtection, onTracking)
                 SwitchRow("Korumalı tarama", safeBrowsing, onSafe)
@@ -349,62 +377,66 @@ internal fun SettingsSheet(
             }
         }
 
-        item { SettingsSectionTitle("Kullanışlı özellikler") }
+        // Video ve medya
+        item { SettingsSectionTitle("Video ve medya") }
         item {
             SettingsGroupCard {
-                SettingsNavRow("Araçları düzenle", "Sıra ve görünürlük") { onEditMenu() }
-                Column(Modifier.padding(vertical = 8.dp)) {
-                    Text("Metin boyutu %$textZoom", fontWeight = FontWeight.Medium)
-                    Slider(
-                        value = textZoom.toFloat(),
-                        onValueChange = { onTextZoom(it.toInt()) },
-                        valueRange = 50f..200f,
-                        steps = 14
-                    )
-                }
                 SwitchRow("Video asistanı", videoAssist, onVideo)
-                Text(
-                    "Açıkken yalnızca sayfada video varsa ▶ düğmesi görünür.",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 8.dp)
+                SettingsNote("Açıkken yalnızca sayfada video varsa ▶ düğmesi görünür.")
+                SettingsSliderRow(
+                    title = if (videoAutoplayDelaySec == 0) {
+                        "Otomatik oynatma: Kapalı (yalnızca dokununca)"
+                    } else {
+                        "Otomatik oynatma: $videoAutoplayDelaySec sn sonra"
+                    },
+                    note = "Kaydırırken videolar hemen oynamaz; üzerinde bu kadar bekleyince başlar.",
+                    value = videoAutoplayDelaySec.toFloat(),
+                    range = 0f..5f,
+                    steps = 4,
+                    onChange = { onVideoAutoplayDelay(it.toInt()) }
                 )
-                Column(Modifier.padding(vertical = 8.dp)) {
-                    Text(
-                        if (videoAutoplayDelaySec == 0) {
-                            "Video otomatik oynatma: Kapalı (yalnızca dokununca)"
-                        } else {
-                            "Video otomatik oynatma: ${videoAutoplayDelaySec} sn sonra"
-                        },
-                        fontWeight = FontWeight.Medium
-                    )
-                    Text(
-                        "Kaydırırken videolar hemen oynamaz; üzerinde bu kadar bekleyince başlar.",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 4.dp, bottom = 4.dp)
-                    )
-                    Slider(
-                        value = videoAutoplayDelaySec.toFloat(),
-                        onValueChange = { onVideoAutoplayDelay(it.toInt()) },
-                        valueRange = 0f..5f,
-                        steps = 4
-                    )
-                }
-                SwitchRow("Koyu tema zorla", forceDark, onDark)
+            }
+        }
+
+        // Gelişmiş: performans ve sayfa uyumluluğu
+        item { SettingsSectionTitle("Gelişmiş") }
+        item {
+            SettingsGroupCard {
                 SwitchRow("Veri tasarrufu", dataSaver, onData)
-                SwitchRow("Yukarı / aşağı kaydırma düğmeleri", scrollButtons, onScrollButtons)
-                Text(
-                    "Açıkken sayfada aşağı kaydırınca sağ altta yukarı ve aşağı düğmeleri görünür.",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 8.dp)
+                SettingsNavRow(
+                    "WebView sürümü",
+                    webViewPackage?.let { "${it.packageName} · ${it.versionName}" }
+                        ?: "Android sistem bileşeni"
+                ) {
+                    val packageName = webViewPackage?.packageName ?: return@SettingsNavRow
+                    val market = android.content.Intent(
+                        android.content.Intent.ACTION_VIEW,
+                        android.net.Uri.parse("market://details?id=$packageName")
+                    )
+                    runCatching { context.startActivity(market) }.onFailure {
+                        context.startActivity(android.content.Intent(
+                            android.content.Intent.ACTION_VIEW,
+                            android.net.Uri.parse("https://play.google.com/store/apps/details?id=$packageName")
+                        ))
+                    }
+                }
+                SettingsNote(
+                    "Sayfa uyumluluğu Android System WebView güncellemelerine bağlıdır. Güncel tutmak bazı görüntüleme ve güvenlik sorunlarını çözebilir."
                 )
+            }
+        }
+
+        // Araçlar
+        item { SettingsSectionTitle("Araçlar") }
+        item {
+            SettingsGroupCard {
+                SettingsNavRow("Araçları düzenle", "Menü sırası ve görünürlük") { onEditMenu() }
                 SettingsNavRow("QR kod tara") { onScanQr() }
                 SettingsNavRow("Eklentiler") { onOpenExt() }
             }
         }
 
+        // Hesap ve güncelleme
         item { SettingsSectionTitle("Hesap ve güncelleme") }
         item {
             SettingsGroupCard {
@@ -420,7 +452,7 @@ internal fun SettingsSheet(
                 enabled = !updateChecking && !updateDownloading,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(56.dp)
+                    .height(52.dp)
                     .padding(top = 12.dp)
             ) {
                 Text(
@@ -448,82 +480,27 @@ internal fun SettingsSheet(
         if (SHOW_INSTALLED_MAKAY_APPS && makayApps.isNotEmpty()) {
             item { SettingsSectionTitle("Makay uygulamaları") }
             item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-                ) {
-                    Column(
-                        Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            "Bu cihazda yüklü Makay uygulamaları:",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        makayApps.forEach { app ->
-                            TextButton(
-                                onClick = {
-                                    MakayEcosystemHelper.openApp(context, app.packageName)
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            ) { Text(app.label) }
+                SettingsGroupCard {
+                    SettingsNote("Bu cihazda yüklü Makay uygulamaları:")
+                    makayApps.forEach { app ->
+                        SettingsNavRow(app.label) {
+                            MakayEcosystemHelper.openApp(context, app.packageName)
                         }
                     }
                 }
             }
         }
 
+        // Hakkında
+        item { SettingsSectionTitle("Hakkında") }
         item {
-            Text(
-                "ℹ️ Hakkında",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(top = 16.dp, bottom = 8.dp)
-            )
-        }
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-            ) {
-                Column(Modifier.padding(16.dp)) {
-                    Text(
-                        "Makay Browser",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "Sürüm: ${BuildConfig.VERSION_NAME}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    HorizontalDivider()
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        "Geliştirici",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "Bu uygulamanın tasarımı ve geliştirmesi Murat AKAY tarafından yapılmıştır.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    HorizontalDivider()
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        "© 2026 Tüm hakları saklıdır. Sideload / yerel dağıtım için hazırlanmıştır.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+            SettingsGroupCard {
+                SettingsInfoRow("Uygulama", "Makay Browser")
+                SettingsInfoRow("Sürüm", BuildConfig.VERSION_NAME)
+                SettingsInfoRow("Geliştirici", "Murat AKAY")
+                SettingsNote(
+                    "Bu uygulamanın tasarımı ve geliştirmesi Murat AKAY tarafından yapılmıştır. © 2026 Tüm hakları saklıdır. Sideload / yerel dağıtım için hazırlanmıştır."
+                )
             }
         }
         item {

@@ -1,7 +1,10 @@
 package com.makay.browser.ui
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -13,7 +16,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -52,6 +57,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -73,7 +80,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -90,6 +100,7 @@ import com.makay.browser.browser.BrowserSheet
 import com.makay.browser.browser.BrowserTab
 import com.makay.browser.browser.BrowserViewModel
 import com.makay.browser.browser.UrlUtils
+import com.makay.browser.data.TabLayout
 import com.makay.browser.data.db.BookmarkEntity
 import com.makay.browser.password.SavedCredential
 import com.makay.browser.ui.theme.MakayPrimary
@@ -107,15 +118,34 @@ internal fun TabsSheet(
 ) {
     val swipeDismissThreshold = with(LocalDensity.current) { 80.dp.toPx() }
     val browserState by vm.ui.collectAsState()
+    val thumbnails by vm.tabThumbnails.collectAsState()
+    val layout by vm.prefs.tabLayout.collectAsState()
     var tabQuery by remember { mutableStateOf("") }
     var groupByDomain by remember { mutableStateOf(false) }
-    var listView by remember { mutableStateOf(false) }
+    var layoutMenu by remember { mutableStateOf(false) }
     var confirmCloseAll by remember { mutableStateOf(false) }
     val filteredTabs = remember(tabs, tabQuery, groupByDomain) {
         val query = tabQuery.trim()
         val matches = tabs.filter { query.isBlank() || it.title.contains(query, true) || it.url.contains(query, true) }
         if (groupByDomain) matches.sortedBy { UrlUtils.displayHost(it.url).ifBlank { "Yeni sekme" }.lowercase() } else matches
     }
+    val columns = if (layout == TabLayout.GRID) 2 else 1
+
+    @Composable
+    fun card(t: BrowserTab) {
+        val index = tabs.indexOfFirst { it.id == t.id }
+        TabPreviewCard(
+            tab = t,
+            active = t.id == activeId,
+            swipeDismissThreshold = swipeDismissThreshold,
+            vm = vm,
+            layout = layout,
+            canMoveLeft = index > 0,
+            canMoveRight = index in 0 until tabs.lastIndex,
+            thumbnail = thumbnails[t.id]?.asImageBitmap()
+        )
+    }
+
     Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
         Row(
             Modifier.fillMaxWidth(),
@@ -136,7 +166,7 @@ internal fun TabsSheet(
         }
         Spacer(Modifier.height(8.dp))
         Text(
-            "Sekmeyi kapatmak için kartı sağa veya sola kaydırın.",
+            "Sekmeyi kapatmak için kartı sağa veya sola kaydırın. Uzun basarak seçenekleri açın.",
             fontSize = 12.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(bottom = 8.dp)
@@ -152,16 +182,28 @@ internal fun TabsSheet(
             TextButton(onClick = { groupByDomain = !groupByDomain }, modifier = Modifier.weight(1f)) {
                 Text(if (groupByDomain) "Alan adı ✓" else "Alan adına göre", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            TextButton(onClick = { listView = !listView }, modifier = Modifier.weight(1f)) {
-                Text(if (listView) "Liste görünümü" else "Izgara görünümü", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Box(Modifier.weight(1f)) {
+                TextButton(onClick = { layoutMenu = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Görünüm: ${layout.label}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                DropdownMenu(expanded = layoutMenu, onDismissRequest = { layoutMenu = false }) {
+                    TabLayout.entries.forEach { option ->
+                        DropdownMenuItem(
+                            text = { Text(if (option == layout) "${option.label} ✓" else option.label) },
+                            onClick = {
+                                vm.prefs.setTabLayout(option)
+                                layoutMenu = false
+                            }
+                        )
+                    }
+                }
             }
         }
         if (browserState.recentlyClosedTab != null) {
             TextButton(onClick = vm::undoCloseTab) { Text("Son kapatılan sekmeyi geri aç") }
         }
-        // Samsung tarzı 2 sütun ızgara
         LazyVerticalGrid(
-            columns = GridCells.Fixed(if (listView) 1 else 2),
+            columns = GridCells.Fixed(columns),
             verticalArrangement = Arrangement.spacedBy(10.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier
@@ -169,22 +211,18 @@ internal fun TabsSheet(
                 .heightIn(max = 480.dp)
         ) {
             if (filteredTabs.isEmpty()) {
-                item(span = { GridItemSpan(if (listView) 1 else 2) }) { Text("Eşleşen sekme bulunamadı.", Modifier.padding(12.dp)) }
+                item(span = { GridItemSpan(columns) }) { Text("Eşleşen sekme bulunamadı.", Modifier.padding(12.dp)) }
             } else if (groupByDomain) {
                 filteredTabs.groupBy { UrlUtils.displayHost(it.url).ifBlank { "Yeni sekme" } }
                     .toSortedMap(String.CASE_INSENSITIVE_ORDER)
                     .forEach { (domain, domainTabs) ->
-                        item(span = { GridItemSpan(if (listView) 1 else 2) }) {
+                        item(span = { GridItemSpan(columns) }) {
                             Text(domain, fontWeight = FontWeight.SemiBold, color = MakayPrimary, modifier = Modifier.padding(top = 6.dp))
                         }
-                        items(domainTabs, key = { it.id }) { t ->
-                            TabPreviewCard(t, t.id == activeId, swipeDismissThreshold, vm, listView)
-                        }
+                        items(domainTabs, key = { it.id }) { t -> card(t) }
                     }
             } else {
-                items(filteredTabs, key = { it.id }) { t ->
-                    TabPreviewCard(t, t.id == activeId, swipeDismissThreshold, vm, listView)
-                }
+                items(filteredTabs, key = { it.id }) { t -> card(t) }
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -205,55 +243,135 @@ internal fun TabsSheet(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TabPreviewCard(
     tab: BrowserTab,
     active: Boolean,
     swipeDismissThreshold: Float,
     vm: BrowserViewModel,
-    listView: Boolean
+    layout: TabLayout,
+    canMoveLeft: Boolean,
+    canMoveRight: Boolean,
+    thumbnail: ImageBitmap?
 ) {
     var swipeOffset by remember(tab.id) { mutableFloatStateOf(0f) }
     val animatedSwipeOffset by animateFloatAsState(swipeOffset, label = "tab-swipe")
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(if (listView) 96.dp else 120.dp)
-            .pointerInput(tab.id) {
-                detectHorizontalDragGestures(
-                    onHorizontalDrag = { change, dragAmount ->
-                        change.consume()
-                        swipeOffset = (swipeOffset + dragAmount).coerceIn(-size.width.toFloat(), size.width.toFloat())
-                    },
-                    onDragEnd = {
-                        if (kotlin.math.abs(swipeOffset) >= swipeDismissThreshold) vm.closeTab(tab.id)
-                        swipeOffset = 0f
-                    },
-                    onDragCancel = { swipeOffset = 0f }
-                )
-            }
-            .graphicsLayer { translationX = animatedSwipeOffset }
-            .clickable { vm.selectTab(tab.id) },
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (active) MakayPrimary.copy(alpha = 0.16f)
-            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-        )
-    ) {
-        Column(Modifier.padding(10.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(UrlUtils.faviconLetter(tab.title, tab.url), fontWeight = FontWeight.Bold,
-                    color = MakayPrimary, modifier = Modifier.weight(1f))
-                IconButton(onClick = { vm.closeTab(tab.id) }) {
-                    Icon(Icons.Default.Close, contentDescription = "${tab.title.ifBlank { "Sekme" }} sekmesini kapat")
+    var menuOpen by remember(tab.id) { mutableStateOf(false) }
+    val title = tab.title.ifBlank { "Yeni sekme" }
+    val host = UrlUtils.displayHost(tab.url).ifBlank { "boş sayfa" }
+    val cardHeight = when (layout) {
+        TabLayout.GRID -> 210.dp
+        TabLayout.STACK -> 260.dp
+        TabLayout.LIST -> 84.dp
+    }
+    Box(Modifier.fillMaxWidth()) {
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(cardHeight)
+                .pointerInput(tab.id) {
+                    detectHorizontalDragGestures(
+                        onHorizontalDrag = { change, dragAmount ->
+                            change.consume()
+                            swipeOffset = (swipeOffset + dragAmount).coerceIn(-size.width.toFloat(), size.width.toFloat())
+                        },
+                        onDragEnd = {
+                            if (kotlin.math.abs(swipeOffset) >= swipeDismissThreshold) vm.closeTab(tab.id)
+                            swipeOffset = 0f
+                        },
+                        onDragCancel = { swipeOffset = 0f }
+                    )
+                }
+                .graphicsLayer { translationX = animatedSwipeOffset }
+                .combinedClickable(
+                    onClick = { vm.selectTab(tab.id) },
+                    onLongClick = { menuOpen = true }
+                ),
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = if (active) MakayPrimary.copy(alpha = 0.16f)
+                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+            )
+        ) {
+            if (layout == TabLayout.LIST) {
+                Row(
+                    Modifier.fillMaxSize().padding(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TabThumbnail(thumbnail, tab, Modifier.size(64.dp, 68.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                        Text(host, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    TabCloseButton(tab, vm)
+                }
+            } else {
+                Column(Modifier.fillMaxSize().padding(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            fontWeight = FontWeight.SemiBold, fontSize = 13.sp,
+                            modifier = Modifier.weight(1f))
+                        TabCloseButton(tab, vm)
+                    }
+                    TabThumbnail(thumbnail, tab, Modifier.fillMaxWidth().weight(1f))
+                    Text(host, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            Spacer(Modifier.height(8.dp))
-            Text(tab.title.ifBlank { "Yeni sekme" }, maxLines = 2,
-                overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-            Text(UrlUtils.displayHost(tab.url).ifBlank { "boş sayfa" }, maxLines = 1,
-                overflow = TextOverflow.Ellipsis, fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+            DropdownMenuItem(
+                text = { Text("Sekmeyi kapat") },
+                onClick = { menuOpen = false; vm.closeTab(tab.id) }
+            )
+            DropdownMenuItem(
+                text = { Text("Diğer sekmeleri kapat") },
+                onClick = { menuOpen = false; vm.closeOtherTabs(tab.id) }
+            )
+            DropdownMenuItem(
+                text = { Text("Sola taşı") },
+                enabled = canMoveLeft,
+                onClick = { menuOpen = false; vm.moveTab(tab.id, -1) }
+            )
+            DropdownMenuItem(
+                text = { Text("Sağa taşı") },
+                enabled = canMoveRight,
+                onClick = { menuOpen = false; vm.moveTab(tab.id, 1) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun TabCloseButton(tab: BrowserTab, vm: BrowserViewModel) {
+    IconButton(onClick = { vm.closeTab(tab.id) }, modifier = Modifier.size(36.dp)) {
+        Icon(Icons.Default.Close, contentDescription = "${tab.title.ifBlank { "Sekme" }} sekmesini kapat")
+    }
+}
+
+@Composable
+private fun TabThumbnail(thumbnail: ImageBitmap?, tab: BrowserTab, modifier: Modifier) {
+    Box(
+        modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.surface),
+        contentAlignment = Alignment.Center
+    ) {
+        if (thumbnail != null) {
+            Image(
+                bitmap = thumbnail,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+                alignment = Alignment.TopCenter
+            )
+        } else {
+            Text(UrlUtils.faviconLetter(tab.title, tab.url), fontWeight = FontWeight.Bold,
+                color = MakayPrimary, fontSize = 22.sp)
         }
     }
 }

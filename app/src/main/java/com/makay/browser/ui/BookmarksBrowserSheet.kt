@@ -1,5 +1,6 @@
 package com.makay.browser.ui
 
+import android.content.Intent
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -98,6 +99,10 @@ fun BookmarksBrowserSheet(vm: BrowserViewModel, bookmarks: List<BookmarkEntity>)
     var orderedIds by remember { mutableStateOf<List<Long>>(emptyList()) }
     var bookmarkQuery by remember { mutableStateOf("") }
     var editingBookmark by remember { mutableStateOf<BookmarkEntity?>(null) }
+    var renamingFolder by remember { mutableStateOf<String?>(null) }
+    var renameText by remember { mutableStateOf("") }
+    var deletingFolder by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
 
     val folders = remember(bookmarks) {
         bookmarks.map { it.normalizedFolder() }
@@ -297,6 +302,9 @@ fun BookmarksBrowserSheet(vm: BrowserViewModel, bookmarks: List<BookmarkEntity>)
                     onOpen = { vm.openBookmark(bookmark) },
                     onOpenInNewTab = { vm.newTab(bookmark.url) },
                     onEdit = { editingBookmark = bookmark },
+                    onShare = { vm.shareUrl(bookmark.url)?.let { context.startActivity(Intent.createChooser(it, null)) } },
+                    onCopy = { vm.copyText(bookmark.url) },
+                    onDelete = { vm.deleteBookmark(bookmark) },
                     onLongPress = {
                         if (selectionMode) toggleSelect(bookmark.id)
                         else enterSelection(bookmark.id)
@@ -353,7 +361,12 @@ fun BookmarksBrowserSheet(vm: BrowserViewModel, bookmarks: List<BookmarkEntity>)
                         selectionMode = selectionMode,
                         onOpen = {
                             if (!selectionMode) currentFolder = name
-                        }
+                        },
+                        onRename = {
+                            renameText = name
+                            renamingFolder = name
+                        },
+                        onDelete = { deletingFolder = name }
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
                 }
@@ -369,6 +382,45 @@ fun BookmarksBrowserSheet(vm: BrowserViewModel, bookmarks: List<BookmarkEntity>)
                 vm.updateBookmark(bookmark, title, url)
                 editingBookmark = null
             }
+        )
+    }
+
+    renamingFolder?.let { oldName ->
+        AlertDialog(
+            onDismissRequest = { renamingFolder = null },
+            title = { Text("Klasörü yeniden adlandır") },
+            text = {
+                OutlinedTextField(
+                    value = renameText,
+                    onValueChange = { renameText = it },
+                    label = { Text("Klasör adı") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val newName = renameText.trim()
+                    if (newName.isNotBlank() && newName != oldName) vm.renameBookmarkFolder(oldName, newName)
+                    renamingFolder = null
+                }) { Text("Kaydet") }
+            },
+            dismissButton = { TextButton(onClick = { renamingFolder = null }) { Text("İptal") } }
+        )
+    }
+
+    deletingFolder?.let { name ->
+        AlertDialog(
+            onDismissRequest = { deletingFolder = null },
+            title = { Text("\"$name\" klasörü silinsin mi?") },
+            text = { Text("Klasördeki yer imleri silinmez; köke (Genel) taşınır.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.deleteBookmarkFolder(name)
+                    deletingFolder = null
+                }) { Text("Klasörü sil", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { deletingFolder = null }) { Text("İptal") } }
         )
     }
 
@@ -478,6 +530,9 @@ private fun BookmarkLinkRow(
     onOpen: () -> Unit,
     onOpenInNewTab: () -> Unit,
     onEdit: () -> Unit,
+    onShare: () -> Unit,
+    onCopy: () -> Unit,
+    onDelete: () -> Unit,
     onLongPress: () -> Unit,
     onToggle: () -> Unit,
     dragModifier: Modifier = Modifier
@@ -545,6 +600,9 @@ private fun BookmarkLinkRow(
                 DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
                     DropdownMenuItem(text = { Text("Yeni sekmede aç") }, onClick = { showMenu = false; onOpenInNewTab() })
                     DropdownMenuItem(text = { Text("Düzenle") }, onClick = { showMenu = false; onEdit() })
+                    DropdownMenuItem(text = { Text("Paylaş") }, onClick = { showMenu = false; onShare() })
+                    DropdownMenuItem(text = { Text("Bağlantıyı kopyala") }, onClick = { showMenu = false; onCopy() })
+                    DropdownMenuItem(text = { Text("Sil") }, onClick = { showMenu = false; onDelete() })
                 }
             }
         }
@@ -584,9 +642,12 @@ private fun FolderRow(
     name: String,
     count: Int,
     selectionMode: Boolean,
-    onOpen: () -> Unit
+    onOpen: () -> Unit,
+    onRename: () -> Unit,
+    onDelete: () -> Unit
 ) {
     val isTv = LocalContext.current.isLeanbackTv()
+    var showMenu by remember(name) { mutableStateOf(false) }
     Row(
         Modifier
             .fillMaxWidth()
@@ -618,6 +679,17 @@ private fun FolderRow(
             contentDescription = "Aç",
             tint = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        if (!selectionMode) {
+            Box {
+                IconButton(onClick = { showMenu = true }) {
+                    Icon(Icons.Default.MoreVert, contentDescription = "Klasör seçenekleri")
+                }
+                DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                    DropdownMenuItem(text = { Text("Yeniden adlandır") }, onClick = { showMenu = false; onRename() })
+                    DropdownMenuItem(text = { Text("Sil") }, onClick = { showMenu = false; onDelete() })
+                }
+            }
+        }
     }
 }
 

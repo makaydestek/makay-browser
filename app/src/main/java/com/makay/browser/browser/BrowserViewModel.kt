@@ -2,6 +2,7 @@ package com.makay.browser.browser
 
 import android.app.Application
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
@@ -1075,6 +1076,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun closeTab(id: String) {
         val closing = _ui.value.tabs.firstOrNull { it.id == id } ?: return
         clearWebViewState(id)
+        dropTabThumbnails(listOf(id))
         _ui.update { state ->
             val remaining = state.tabs.filterNot { it.id == id }
             val tabs = remaining.ifEmpty { listOf(homeTab(secret = state.secretMode)) }
@@ -1129,6 +1131,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     fun closeAllTabs() {
         webViewStates.clear()
+        _tabThumbnails.value = emptyMap()
         liveWebViews.clear()
         val tab = homeTab(secret = _ui.value.secretMode)
         _ui.update {
@@ -1143,6 +1146,47 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 sheet = BrowserSheet.None,
                 sheetStack = emptyList()
             )
+        }
+        persistSession()
+    }
+
+    /** Sekme önizleme görüntüleri (Samsung benzeri kart); yalnızca bellekte tutulur. */
+    private val _tabThumbnails = MutableStateFlow<Map<String, Bitmap>>(emptyMap())
+    val tabThumbnails: StateFlow<Map<String, Bitmap>> = _tabThumbnails.asStateFlow()
+
+    fun setTabThumbnail(id: String, bitmap: Bitmap) {
+        _tabThumbnails.update { it + (id to bitmap) }
+    }
+
+    private fun dropTabThumbnails(ids: Collection<String>) {
+        _tabThumbnails.update { it - ids.toSet() }
+    }
+
+    /** Samsung «Diğer sekmeleri kapat»: seçilen sekme dışındakileri kapatır. */
+    fun closeOtherTabs(keepId: String) {
+        val state = _ui.value
+        if (state.tabs.none { it.id == keepId }) return
+        val closing = state.tabs.filter { it.id != keepId }
+        closing.forEach {
+            clearWebViewState(it.id)
+            videoPlayingTabs.remove(it.id)
+        }
+        dropTabThumbnails(closing.map { it.id })
+        _ui.update { it.copy(tabs = it.tabs.filter { t -> t.id == keepId }, recentlyClosedTab = null) }
+        selectTab(keepId)
+        _ui.update { it.copy(sheet = BrowserSheet.Tabs) }
+        snackMessage("${closing.size} sekme kapatıldı")
+    }
+
+    /** Sekmeyi listede bir konum sola (-1) veya sağa (+1) taşır. */
+    fun moveTab(id: String, delta: Int) {
+        _ui.update { state ->
+            val list = state.tabs.toMutableList()
+            val from = list.indexOfFirst { it.id == id }
+            val to = (from + delta).coerceIn(0, list.lastIndex)
+            if (from < 0 || to == from) return@update state
+            list.add(to, list.removeAt(from))
+            state.copy(tabs = list)
         }
         persistSession()
     }
@@ -1453,6 +1497,15 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             db.bookmarks().renameFolder(from, to, _ui.value.secretMode)
             snack("Klasör «$to» olarak yeniden adlandırıldı")
+        }
+    }
+
+    /** Klasörü siler; içindeki yer imleri köke (Genel) taşınır. */
+    fun deleteBookmarkFolder(name: String) {
+        val from = name.trim().ifBlank { return }
+        viewModelScope.launch(Dispatchers.IO) {
+            db.bookmarks().renameFolder(from, "Genel", _ui.value.secretMode)
+            snack("Klasör silindi, yer imleri köke taşındı")
         }
     }
 

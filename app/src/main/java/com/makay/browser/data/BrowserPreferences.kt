@@ -7,6 +7,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 enum class ToolbarPosition { BOTTOM, TOP }
+
+/** Samsung sekme ekranı görünümleri */
+enum class TabLayout(val label: String) { GRID("Izgara"), STACK("Yığın"), LIST("Liste") }
 enum class SearchEngine(val label: String, val queryUrl: String) {
     GOOGLE("Google", "https://www.google.com/search?q="),
     DUCKDUCKGO("DuckDuckGo", "https://duckduckgo.com/?q="),
@@ -163,6 +166,17 @@ class BrowserPreferences private constructor(context: Context) {
     fun setToolbarPosition(pos: ToolbarPosition) {
         prefs.edit().putString("toolbar", pos.name).apply()
         _toolbarPosition.value = pos
+    }
+
+    private val _tabLayout = MutableStateFlow(
+        runCatching { TabLayout.valueOf(prefs.getString("tab_layout", TabLayout.GRID.name)!!) }
+            .getOrDefault(TabLayout.GRID)
+    )
+    val tabLayout: StateFlow<TabLayout> = _tabLayout.asStateFlow()
+
+    fun setTabLayout(layout: TabLayout) {
+        prefs.edit().putString("tab_layout", layout.name).apply()
+        _tabLayout.value = layout
     }
 
     fun setAdBlock(v: Boolean) { prefs.edit().putBoolean("ad_block", v).apply(); _adBlock.value = v }

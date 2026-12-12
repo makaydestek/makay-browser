@@ -11,6 +11,7 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
@@ -54,6 +55,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.makay.browser.browser.BrowserOauthFlow
+import com.makay.browser.browser.BrowserSheet
 import com.makay.browser.browser.BrowserViewModel
 import com.makay.browser.browser.AdHideScript
 import com.makay.browser.browser.DownloadHelper
@@ -67,6 +69,8 @@ import com.makay.browser.browser.toSiteInfo
 import com.makay.browser.data.TrackingProtection
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicReference
 
@@ -1011,6 +1015,18 @@ fun BrowserWebView(
         }
     )
 
+    // Sekmeler ekranı açılınca aktif sekmenin önizlemesini tazele
+    LaunchedEffect(Unit) {
+        viewModel.ui.map { it.sheet == BrowserSheet.Tabs }
+            .distinctUntilChanged()
+            .collect { open ->
+                if (open) {
+                    val active = viewModel.ui.value.activeTabId
+                    captureTabThumbnail(viewModel, active, pool.get(active))
+                }
+            }
+    }
+
     LaunchedEffect(openTabIds) {
         pool.destroyMissing(openTabIds)
         val liveViews = pool.all().toSet()
@@ -1031,6 +1047,7 @@ fun BrowserWebView(
         val prevTab = prevTabIdRef[0]
         prevTabIdRef[0] = tabId
         if (prevTab != tabId) {
+            captureTabThumbnail(viewModel, prevTab, pool.get(prevTab))
             pool.get(prevTab)?.let { old ->
                 old.evaluateJavascript(VideoFullscreenController.EXIT_FULLSCREEN_JS, null)
                 runCatching { old.invalidate(); old.requestLayout() }
@@ -1334,6 +1351,23 @@ private val LOGIN_UI_PROBE = """
 
 /** Ana sekme kurtarma için eski boş sayfa probe */
 private val BLANK_PAGE_PROBE = LOGIN_UI_PROBE
+
+/** Sekme kartı için sayfanın küçük görüntüsünü alır (Samsung sekme önizlemesi). */
+private fun captureTabThumbnail(viewModel: BrowserViewModel, tabId: String, wv: WebView?) {
+    if (wv == null || wv.width <= 0 || wv.height <= 0) return
+    val targetW = 300
+    val scale = targetW / wv.width.toFloat()
+    val targetH = (wv.height * scale).toInt().coerceAtLeast(1)
+    runCatching {
+        val bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.RGB_565)
+        Canvas(bmp).apply {
+            drawColor(Color.WHITE)
+            scale(scale, scale)
+            wv.draw(this)
+        }
+        viewModel.setTabThumbnail(tabId, bmp)
+    }
+}
 
 private fun destroyQuietly(webView: WebView?) {
     if (webView == null) return
