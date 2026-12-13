@@ -93,6 +93,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
@@ -106,6 +107,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -135,6 +137,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -743,25 +747,43 @@ fun BrowserApp(viewModel: BrowserViewModel) {
             }
         }
 
-        if (ui.sheet != BrowserSheet.None) {
-            ModalBottomSheet(
+        // Sekmeler ve Yer imleri Samsung Browser gibi tam ekran açılır.
+        if (ui.sheet == BrowserSheet.Tabs || ui.sheet == BrowserSheet.Bookmarks) {
+            Dialog(
                 onDismissRequest = viewModel::closeSheet,
-                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+                properties = DialogProperties(usePlatformDefaultWidth = false)
             ) {
-                when (ui.sheet) {
-                    BrowserSheet.Tabs -> TabsSheet(
-                        viewModel, ui.tabs, ui.activeTabId, ui.secretMode,
-                        onEnterSecret = {
-                            when {
-                                ui.secretMode -> viewModel.toggleSecretMode(false)
-                                viewModel.prefs.hasSecretPassword() -> unlockSecretWithBiometric()
-                                else -> {
-                                    setSecretPinMode = true
-                                    showSecretPin = true
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+                    if (ui.sheet == BrowserSheet.Tabs) {
+                        TabsSheet(
+                            viewModel, ui.tabs, ui.activeTabId, ui.secretMode,
+                            onEnterSecret = {
+                                when {
+                                    ui.secretMode -> viewModel.toggleSecretMode(false)
+                                    viewModel.prefs.hasSecretPassword() -> unlockSecretWithBiometric()
+                                    else -> {
+                                        setSecretPinMode = true
+                                        showSecretPin = true
+                                    }
                                 }
                             }
-                        }
-                    )
+                        )
+                    } else {
+                        BookmarksSheet(viewModel, bookmarks)
+                    }
+                }
+            }
+        }
+
+        // Her sayfa seviyesi kendi sheet durumunu alır. Alt sayfa kaydırılarak kapatılınca
+        // önceki sayfaya dönülür; eski "Hidden" durum kalırsa Compose boş tam ekran pencere
+        // bırakır ve tüm dokunmaları yutar.
+        if (ui.sheet != BrowserSheet.None && ui.sheet != BrowserSheet.Tabs && ui.sheet != BrowserSheet.Bookmarks) {
+            ModalBottomSheet(
+                onDismissRequest = viewModel::closeSheet,
+                sheetState = key(ui.sheet) { rememberModalBottomSheetState(skipPartiallyExpanded = true) }
+            ) {
+                when (ui.sheet) {
                     BrowserSheet.Menu -> MenuSheet(
                         tools = orderedMenu(menuOrder),
                         onCustomize = { viewModel.openSheet(BrowserSheet.MenuCustomize) }
@@ -805,7 +827,6 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                             "privacy_policy" -> viewModel.openSheet(BrowserSheet.PrivacyPolicy)
                         }
                     }
-                    BrowserSheet.Bookmarks -> BookmarksSheet(viewModel, bookmarks)
                     BrowserSheet.BookmarkTransfer -> BookmarkTransferSheet(viewModel)
                     BrowserSheet.History -> HistoryBrowserSheet(
                         viewModel = viewModel,

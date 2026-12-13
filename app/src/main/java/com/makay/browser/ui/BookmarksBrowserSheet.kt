@@ -7,13 +7,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -26,7 +27,6 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.MoreVert
@@ -102,6 +102,8 @@ fun BookmarksBrowserSheet(vm: BrowserViewModel, bookmarks: List<BookmarkEntity>)
     var renamingFolder by remember { mutableStateOf<String?>(null) }
     var renameText by remember { mutableStateOf("") }
     var deletingFolder by remember { mutableStateOf<String?>(null) }
+    var searchOpen by remember { mutableStateOf(false) }
+    var topMenu by remember { mutableStateOf(false) }
     val context = LocalContext.current
 
     val folders = remember(bookmarks) {
@@ -141,12 +143,6 @@ fun BookmarksBrowserSheet(vm: BrowserViewModel, bookmarks: List<BookmarkEntity>)
         if (query.isBlank()) folders else folders.filter { it.contains(query, ignoreCase = true) }
     }
     val linksState = rememberUpdatedState(visibleLinks)
-    val folderCounts = remember(bookmarks) {
-        bookmarks.map { it.normalizedFolder() }
-            .filter { it.isNotEmpty() }
-            .groupingBy { it }
-            .eachCount()
-    }
 
     // Klasör veya liste değişince yerel sırayı sıfırla
     androidx.compose.runtime.LaunchedEffect(currentFolder, visibleLinksBase.map { it.id }) {
@@ -182,8 +178,8 @@ fun BookmarksBrowserSheet(vm: BrowserViewModel, bookmarks: List<BookmarkEntity>)
         commitOrder(list)
     }
 
-    Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-        // —— Üst çubuk ——
+    Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+        // —— Üst çubuk (Samsung: geri · başlık · ara · ⋮) ——
         if (selectionMode) {
             SelectionToolbar(
                 count = selectedIds.size,
@@ -202,74 +198,70 @@ fun BookmarksBrowserSheet(vm: BrowserViewModel, bookmarks: List<BookmarkEntity>)
             )
         } else {
             Row(
-                Modifier.fillMaxWidth(),
+                Modifier.fillMaxWidth().padding(top = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (currentFolder != null) {
-                    IconButton(onClick = { currentFolder = null }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Geri")
-                    }
+                IconButton(onClick = {
+                    if (currentFolder != null) currentFolder = null else vm.closeSheet()
+                }) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Geri")
                 }
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        if (currentFolder == null) "Yer imleri" else currentFolder.orEmpty(),
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 20.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        if (currentFolder == null) {
-                            "${rootLinks.size} sayfa · ${folders.size} klasör · basılı tutup sürükle"
-                        } else {
-                            "${folderLinks.size} sayfa · basılı tutup sürükle"
-                        },
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                Text(
+                    if (currentFolder == null) "Yer imleri" else currentFolder.orEmpty(),
+                    modifier = Modifier.weight(1f).padding(start = 4.dp),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 20.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                IconButton(onClick = {
+                    searchOpen = !searchOpen
+                    if (!searchOpen) bookmarkQuery = ""
+                }) {
+                    Icon(Icons.Default.Search, contentDescription = "Yer imlerinde ara")
                 }
-                TextButton(onClick = {
-                    if (visibleLinks.isNotEmpty()) {
-                        selectionMode = true
-                        selectedIds = emptySet()
+                Box {
+                    IconButton(onClick = { topMenu = true }) {
+                        Icon(Icons.Default.MoreVert, contentDescription = "Diğer seçenekler")
                     }
-                }) { Text("Seç") }
-                TextButton(onClick = { vm.openSheet(BrowserSheet.BookmarkTransfer) }) {
-                    Text("Aktar")
+                    DropdownMenu(expanded = topMenu, onDismissRequest = { topMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Seç") },
+                            onClick = {
+                                topMenu = false
+                                if (visibleLinks.isNotEmpty()) {
+                                    selectionMode = true
+                                    selectedIds = emptySet()
+                                }
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Aktar") },
+                            onClick = { topMenu = false; vm.openSheet(BrowserSheet.BookmarkTransfer) }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Bu sayfayı kaydet") },
+                            onClick = { topMenu = false; vm.saveBookmarkToFolder(currentFolder ?: "Genel") }
+                        )
+                    }
                 }
             }
-            OutlinedTextField(
-                value = bookmarkQuery,
-                onValueChange = { bookmarkQuery = it },
-                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
-                singleLine = true,
-                label = { Text("Yer imlerinde ara") },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (bookmarkQuery.isNotEmpty()) {
-                        IconButton(onClick = { bookmarkQuery = "" }) {
-                            Icon(Icons.Default.Close, contentDescription = "Aramayı temizle")
+            if (searchOpen) {
+                OutlinedTextField(
+                    value = bookmarkQuery,
+                    onValueChange = { bookmarkQuery = it },
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                    singleLine = true,
+                    placeholder = { Text("Yer imlerinde ara") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (bookmarkQuery.isNotEmpty()) {
+                            IconButton(onClick = { bookmarkQuery = "" }) {
+                                Icon(Icons.Default.Close, contentDescription = "Aramayı temizle")
+                            }
                         }
                     }
-                }
-            )
-            Row(
-                Modifier.fillMaxWidth().padding(bottom = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                TextButton(
-                    onClick = { vm.saveBookmarkToFolder(currentFolder ?: "Genel") }
-                ) { Text("Bu sayfayı kaydet") }
-                TextButton(
-                    onClick = {
-                        newFolderName = ""
-                        showNewFolderDialog = true
-                    }
-                ) {
-                    Icon(Icons.Default.CreateNewFolder, null, Modifier.size(18.dp))
-                    Spacer(Modifier.size(4.dp))
-                    Text("Yeni klasör")
-                }
+                )
             }
         }
 
@@ -282,7 +274,34 @@ fun BookmarksBrowserSheet(vm: BrowserViewModel, bookmarks: List<BookmarkEntity>)
             return
         }
 
-        LazyColumn(Modifier.heightIn(max = 480.dp)) {
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 24.dp)) {
+            // Kökte önce "Yeni klasör", sonra klasörler, sonra sayfalar (Samsung düzeni)
+            if (currentFolder == null && !selectionMode && bookmarkQuery.isBlank()) {
+                item(key = "new-folder") {
+                    NewFolderRow(onClick = {
+                        newFolderName = ""
+                        showNewFolderDialog = true
+                    })
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                }
+            }
+            if (currentFolder == null && visibleFolders.isNotEmpty()) {
+                items(visibleFolders, key = { "f-$it" }) { name ->
+                    FolderRow(
+                        name = name,
+                        selectionMode = selectionMode,
+                        onOpen = {
+                            if (!selectionMode) currentFolder = name
+                        },
+                        onRename = {
+                            renameText = name
+                            renamingFolder = name
+                        },
+                        onDelete = { deletingFolder = name }
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                }
+            }
             if (searchedLinks.isEmpty() && (currentFolder != null || bookmarkQuery.isNotBlank())) {
                 item(key = "bookmark-search-empty") {
                     Text(
@@ -339,37 +358,6 @@ fun BookmarksBrowserSheet(vm: BrowserViewModel, bookmarks: List<BookmarkEntity>)
                     } else Modifier
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-            }
-
-            // Kökte klasörler (Samsung: klasörler altta, › ile)
-            if (currentFolder == null && visibleFolders.isNotEmpty()) {
-                if (visibleLinks.isNotEmpty()) {
-                    item(key = "sep-folders") {
-                        Text(
-                            "Klasörler",
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 13.sp,
-                            color = MakayPrimary,
-                            modifier = Modifier.padding(top = 14.dp, bottom = 6.dp, start = 4.dp)
-                        )
-                    }
-                }
-                items(visibleFolders, key = { "f-$it" }) { name ->
-                    FolderRow(
-                        name = name,
-                        count = folderCounts[name] ?: 0,
-                        selectionMode = selectionMode,
-                        onOpen = {
-                            if (!selectionMode) currentFolder = name
-                        },
-                        onRename = {
-                            renameText = name
-                            renamingFolder = name
-                        },
-                        onDelete = { deletingFolder = name }
-                    )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-                }
             }
         }
     }
@@ -591,8 +579,6 @@ private fun BookmarkLinkRow(
             )
         }
         if (!selectionMode) {
-            Icon(Icons.Default.DragHandle, contentDescription = "Uzun basıp sıralayın",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f), modifier = Modifier.size(22.dp))
             Box {
                 IconButton(onClick = { showMenu = true }) {
                     Icon(Icons.Default.MoreVert, contentDescription = "Yer imi seçenekleri")
@@ -638,9 +624,31 @@ private fun EditBookmarkDialog(
 }
 
 @Composable
+private fun NewFolderRow(onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(MakayPrimary.copy(alpha = 0.12f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Default.CreateNewFolder, null, tint = MakayPrimary)
+        }
+        Spacer(Modifier.size(10.dp))
+        Text("Yeni klasör", fontWeight = FontWeight.Medium, fontSize = 15.sp, color = MakayPrimary)
+    }
+}
+
+@Composable
 private fun FolderRow(
     name: String,
-    count: Int,
     selectionMode: Boolean,
     onOpen: () -> Unit,
     onRename: () -> Unit,
@@ -666,14 +674,7 @@ private fun FolderRow(
             Icon(Icons.Default.Folder, null, tint = MakayPrimary)
         }
         Spacer(Modifier.size(10.dp))
-        Column(Modifier.weight(1f)) {
-            Text(name, fontWeight = FontWeight.Medium, fontSize = 15.sp, maxLines = 1)
-            Text(
-                "$count yer imi",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
+        Text(name, Modifier.weight(1f), fontWeight = FontWeight.Medium, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Icon(
             Icons.AutoMirrored.Filled.KeyboardArrowRight,
             contentDescription = "Aç",

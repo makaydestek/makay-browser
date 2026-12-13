@@ -8,6 +8,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -41,6 +42,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayCircle
@@ -64,6 +66,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -81,6 +84,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -121,8 +125,9 @@ internal fun TabsSheet(
     val thumbnails by vm.tabThumbnails.collectAsState()
     val layout by vm.prefs.tabLayout.collectAsState()
     var tabQuery by remember { mutableStateOf("") }
+    var searchOpen by remember { mutableStateOf(false) }
     var groupByDomain by remember { mutableStateOf(false) }
-    var layoutMenu by remember { mutableStateOf(false) }
+    var moreMenu by remember { mutableStateOf(false) }
     var confirmCloseAll by remember { mutableStateOf(false) }
     val filteredTabs = remember(tabs, tabQuery, groupByDomain) {
         val query = tabQuery.trim()
@@ -146,89 +151,134 @@ internal fun TabsSheet(
         )
     }
 
-    Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
+            // Samsung Browser düzeni: geri · başlık · ara · ⋮
+            Row(
+                Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = { vm.closeSheet() }) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Geri")
+                }
+                Text(
+                    if (secret) "Gizli sekmeler" else "Sekmeler",
+                    modifier = Modifier.weight(1f).padding(start = 4.dp),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 20.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                IconButton(onClick = {
+                    searchOpen = !searchOpen
+                    if (!searchOpen) tabQuery = ""
+                }) {
+                    Icon(Icons.Default.Search, contentDescription = "Sekmelerde ara")
+                }
+                Box {
+                    IconButton(onClick = { moreMenu = true }) {
+                        Icon(Icons.Default.MoreVert, contentDescription = "Diğer seçenekler")
+                    }
+                    DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text(if (groupByDomain) "Alan adına göre ✓" else "Alan adına göre") },
+                            onClick = { moreMenu = false; groupByDomain = !groupByDomain }
+                        )
+                        TabLayout.entries.forEach { option ->
+                            DropdownMenuItem(
+                                text = { Text(if (option == layout) "Görünüm: ${option.label} ✓" else "Görünüm: ${option.label}") },
+                                onClick = { moreMenu = false; vm.prefs.setTabLayout(option) }
+                            )
+                        }
+                        HorizontalDivider()
+                        if (browserState.recentlyClosedTab != null) {
+                            DropdownMenuItem(
+                                text = { Text("Son kapatılan sekmeyi geri aç") },
+                                onClick = { moreMenu = false; vm.undoCloseTab() }
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text("Tümünü kapat") },
+                            onClick = { moreMenu = false; confirmCloseAll = true }
+                        )
+                    }
+                }
+            }
+            if (searchOpen) {
+                OutlinedTextField(
+                    value = tabQuery,
+                    onValueChange = { tabQuery = it },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                    singleLine = true,
+                    placeholder = { Text("Açık sekmelerde ara") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) }
+                )
+            }
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(columns),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 96.dp),
+                modifier = Modifier.fillMaxWidth().weight(1f)
+            ) {
+                if (filteredTabs.isEmpty()) {
+                    item(span = { GridItemSpan(columns) }) { Text("Eşleşen sekme bulunamadı.", Modifier.padding(12.dp)) }
+                } else if (groupByDomain) {
+                    filteredTabs.groupBy { UrlUtils.displayHost(it.url).ifBlank { "Yeni sekme" } }
+                        .toSortedMap(String.CASE_INSENSITIVE_ORDER)
+                        .forEach { (domain, domainTabs) ->
+                            item(span = { GridItemSpan(columns) }) {
+                                Text(domain, fontWeight = FontWeight.SemiBold, color = MakayPrimary, modifier = Modifier.padding(top = 6.dp))
+                            }
+                            items(domainTabs, key = { it.id }) { t -> card(t) }
+                        }
+                } else {
+                    items(filteredTabs, key = { it.id }) { t -> card(t) }
+                }
+            }
+        }
+
+        // Samsung Browser alt pill: sekme sayısı · gizli mod, yanında ayrı "+" düğmesi
         Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(
-                if (secret) "Gizli sekmeler" else "Sekmeler",
-                fontWeight = FontWeight.Bold,
-                fontSize = 20.sp
-            )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { confirmCloseAll = true }) { Text("Tümünü kapat") }
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shadowElevation = 6.dp
+            ) {
+                Row(Modifier.padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("${tabs.size}", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    }
+                    IconButton(
+                        onClick = { if (secret) vm.toggleSecretMode(false) else onEnterSecret() },
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.VisibilityOff,
+                            contentDescription = if (secret) "Gizli modu kapat" else "Gizli moda geç",
+                            tint = if (secret) MakayPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shadowElevation = 6.dp,
+                modifier = Modifier.size(56.dp)
+            ) {
                 IconButton(onClick = { vm.newTab() }) {
                     Icon(Icons.Default.Add, contentDescription = "Yeni sekme")
                 }
             }
         }
-        Spacer(Modifier.height(8.dp))
-        Text(
-            "Sekmeyi kapatmak için kartı sağa veya sola kaydırın. Uzun basarak seçenekleri açın.",
-            fontSize = 12.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(bottom = 8.dp)
-        )
-        OutlinedTextField(
-            value = tabQuery,
-            onValueChange = { tabQuery = it },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            label = { Text("Açık sekmelerde ara") }
-        )
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton(onClick = { groupByDomain = !groupByDomain }, modifier = Modifier.weight(1f)) {
-                Text(if (groupByDomain) "Alan adı ✓" else "Alan adına göre", maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            Box(Modifier.weight(1f)) {
-                TextButton(onClick = { layoutMenu = true }, modifier = Modifier.fillMaxWidth()) {
-                    Text("Görünüm: ${layout.label}", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                DropdownMenu(expanded = layoutMenu, onDismissRequest = { layoutMenu = false }) {
-                    TabLayout.entries.forEach { option ->
-                        DropdownMenuItem(
-                            text = { Text(if (option == layout) "${option.label} ✓" else option.label) },
-                            onClick = {
-                                vm.prefs.setTabLayout(option)
-                                layoutMenu = false
-                            }
-                        )
-                    }
-                }
-            }
-        }
-        if (browserState.recentlyClosedTab != null) {
-            TextButton(onClick = vm::undoCloseTab) { Text("Son kapatılan sekmeyi geri aç") }
-        }
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(columns),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 480.dp)
-        ) {
-            if (filteredTabs.isEmpty()) {
-                item(span = { GridItemSpan(columns) }) { Text("Eşleşen sekme bulunamadı.", Modifier.padding(12.dp)) }
-            } else if (groupByDomain) {
-                filteredTabs.groupBy { UrlUtils.displayHost(it.url).ifBlank { "Yeni sekme" } }
-                    .toSortedMap(String.CASE_INSENSITIVE_ORDER)
-                    .forEach { (domain, domainTabs) ->
-                        item(span = { GridItemSpan(columns) }) {
-                            Text(domain, fontWeight = FontWeight.SemiBold, color = MakayPrimary, modifier = Modifier.padding(top = 6.dp))
-                        }
-                        items(domainTabs, key = { it.id }) { t -> card(t) }
-                    }
-            } else {
-                items(filteredTabs, key = { it.id }) { t -> card(t) }
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        TextButton(onClick = {
-            if (secret) vm.toggleSecretMode(false) else onEnterSecret()
-        }) { Text(if (secret) "Gizli modu kapat" else "Gizli moda geç") }
     }
     if (confirmCloseAll) {
         AlertDialog(
@@ -310,16 +360,14 @@ private fun TabPreviewCard(
                     TabCloseButton(tab, vm)
                 }
             } else {
-                Column(Modifier.fillMaxSize().padding(8.dp)) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            fontWeight = FontWeight.SemiBold, fontSize = 13.sp,
-                            modifier = Modifier.weight(1f))
-                        TabCloseButton(tab, vm)
+                Column(Modifier.fillMaxSize().padding(6.dp)) {
+                    Box(Modifier.fillMaxWidth().weight(1f)) {
+                        TabThumbnail(thumbnail, tab, Modifier.fillMaxSize())
+                        TabOverlayClose(tab, vm, Modifier.align(Alignment.TopEnd).padding(4.dp))
                     }
-                    TabThumbnail(thumbnail, tab, Modifier.fillMaxWidth().weight(1f))
-                    Text(host, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        fontWeight = FontWeight.SemiBold, fontSize = 13.sp,
+                        modifier = Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = 2.dp))
                 }
             }
         }
@@ -343,6 +391,21 @@ private fun TabPreviewCard(
                 onClick = { menuOpen = false; vm.moveTab(tab.id, 1) }
             )
         }
+    }
+}
+
+@Composable
+private fun TabOverlayClose(tab: BrowserTab, vm: BrowserViewModel, modifier: Modifier) {
+    Box(
+        modifier
+            .size(28.dp)
+            .clip(CircleShape)
+            .background(Color.Black.copy(alpha = 0.55f))
+            .clickable { vm.closeTab(tab.id) },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(Icons.Default.Close, contentDescription = "${tab.title.ifBlank { "Sekme" }} sekmesini kapat",
+            tint = Color.White, modifier = Modifier.size(16.dp))
     }
 }
 
