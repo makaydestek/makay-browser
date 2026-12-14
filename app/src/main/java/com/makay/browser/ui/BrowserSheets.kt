@@ -401,7 +401,7 @@ private fun TabOverlayClose(tab: BrowserTab, vm: BrowserViewModel, modifier: Mod
             .size(28.dp)
             .clip(CircleShape)
             .background(Color.Black.copy(alpha = 0.55f))
-            .clickable { vm.closeTab(tab.id) },
+            .clickable { vm.closeTab(tab.id, dismissTabs = true) },
         contentAlignment = Alignment.Center
     ) {
         Icon(Icons.Default.Close, contentDescription = "${tab.title.ifBlank { "Sekme" }} sekmesini kapat",
@@ -411,7 +411,7 @@ private fun TabOverlayClose(tab: BrowserTab, vm: BrowserViewModel, modifier: Mod
 
 @Composable
 private fun TabCloseButton(tab: BrowserTab, vm: BrowserViewModel) {
-    IconButton(onClick = { vm.closeTab(tab.id) }, modifier = Modifier.size(36.dp)) {
+    IconButton(onClick = { vm.closeTab(tab.id, dismissTabs = true) }, modifier = Modifier.size(36.dp)) {
         Icon(Icons.Default.Close, contentDescription = "${tab.title.ifBlank { "Sekme" }} sekmesini kapat")
     }
 }

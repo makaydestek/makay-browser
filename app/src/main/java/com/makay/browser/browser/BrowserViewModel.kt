@@ -1073,7 +1073,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         persistSession()
     }
 
-    fun closeTab(id: String) {
+    fun closeTab(id: String, dismissTabs: Boolean = false) {
         val closing = _ui.value.tabs.firstOrNull { it.id == id } ?: return
         clearWebViewState(id)
         dropTabThumbnails(listOf(id))
@@ -1094,7 +1094,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 pageLoadError = null,
                 pageTextCache = if (state.activeTabId == id) "" else state.pageTextCache,
                 pendingLoadUrl = if (keep) null else activeUrl.takeIf { it.isNotBlank() },
-                sheet = BrowserSheet.Tabs
+                sheet = if (dismissTabs) BrowserSheet.None else BrowserSheet.Tabs,
+                sheetStack = if (dismissTabs) emptyList() else state.sheetStack
             )
         }
         videoPlayingTabs.remove(id)
