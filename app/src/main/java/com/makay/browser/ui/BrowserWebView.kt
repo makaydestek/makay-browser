@@ -58,7 +58,6 @@ import com.makay.browser.browser.BrowserOauthFlow
 import com.makay.browser.browser.BrowserSheet
 import com.makay.browser.browser.BrowserViewModel
 import com.makay.browser.browser.AdHideScript
-import com.makay.browser.browser.DownloadHelper
 import com.makay.browser.browser.MakayJsBridge
 import com.makay.browser.browser.PageBridgeScript
 import com.makay.browser.browser.SafeBrowsing
@@ -67,11 +66,8 @@ import com.makay.browser.browser.VideoFullscreenController
 import com.makay.browser.browser.VideoLazyPlayScript
 import com.makay.browser.browser.toSiteInfo
 import com.makay.browser.data.TrackingProtection
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -879,19 +875,17 @@ fun BrowserWebView(
             }
 
             setDownloadListener { downloadUrl, userAgent, contentDisposition, mimeType, _ ->
-                if (!URLUtil.isNetworkUrl(downloadUrl)) return@setDownloadListener
+                if (!URLUtil.isNetworkUrl(downloadUrl)) {
+                    viewModel.snackMessage("Bu indirme bağlantısı desteklenmiyor")
+                    return@setDownloadListener
+                }
                 if (viewModel.prefs.safeBrowsing.value && SafeBrowsing.isDangerous(downloadUrl) &&
                     !viewModel.isUnsafeAllowed(downloadUrl)
                 ) {
                     viewModel.warnUnsafeUrl(downloadUrl)
                     return@setDownloadListener
                 }
-                CoroutineScope(Dispatchers.Main).launch {
-                    DownloadHelper(ctx).enqueue(
-                        downloadUrl, userAgent, contentDisposition, mimeType
-                    )
-                    viewModel.snackDownloadStarted()
-                }
+                viewModel.downloadUrl(downloadUrl, userAgent, contentDisposition, mimeType, this.url)
             }
 
             setOnLongClickListener { v ->

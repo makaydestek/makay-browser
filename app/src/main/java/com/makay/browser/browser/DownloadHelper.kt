@@ -2,7 +2,7 @@ package com.makay.browser.browser
 
 import android.app.DownloadManager
 import android.content.Context
-import android.database.Cursor
+import android.webkit.CookieManager
 import android.net.Uri
 import android.os.Environment
 import android.webkit.URLUtil
@@ -20,11 +20,23 @@ class DownloadHelper(private val context: Context) {
         url: String,
         userAgent: String?,
         contentDisposition: String?,
-        mimeType: String?
+        mimeType: String?, page: String?
     ): Long = withContext(Dispatchers.IO) {
-        val name = URLUtil.guessFileName(url, contentDisposition, mimeType)
+        val type = mimeType?.substringBefore(';')?.trim()?.takeUnless { it.isBlank() || it == "application/octet-stream" }
+        val base = DownloadPolicy.safeName(URLUtil.guessFileName(url, contentDisposition, type))
+        val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        val stem = base.substringBeforeLast('.')
+        val suffix = base.removePrefix(stem)
+        var name = base
+        var index = 1
+        while (java.io.File(dir, name).exists() || db.downloads().inUse(name)) {
+            name = "$stem (${index++})$suffix"
+        }
         val req = DownloadManager.Request(Uri.parse(url)).apply {
-            setMimeType(mimeType)
+            DownloadPolicy.mime(name, type).takeUnless { it == "*/*" }?.let { setMimeType(it) }
+            CookieManager.getInstance().getCookie(url)?.takeIf { it.isNotBlank() }
+                ?.let { addRequestHeader("Cookie", it) }
+            DownloadPolicy.referer(page, url)?.let { addRequestHeader("Referer", it) }
             if (!userAgent.isNullOrBlank()) addRequestHeader("User-Agent", userAgent)
             setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
             setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
@@ -32,7 +44,7 @@ class DownloadHelper(private val context: Context) {
             setAllowedOverMetered(true)
             setAllowedOverRoaming(true)
         }
-        val systemId = dm.enqueue(req)
+        val systemId = dm.enqueue(req).also { check(it > 0) }
         db.downloads().insert(
             DownloadEntity(
                 fileName = name,
@@ -54,21 +66,6 @@ class DownloadHelper(private val context: Context) {
         parseSystemId(item.status)?.let { sid ->
             runCatching { dm.remove(sid) }
         }
-        val name = item.fileName.trim()
-        if (name.isNotEmpty()) {
-            val publicFile = java.io.File(
-                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                name
-            )
-            runCatching { if (publicFile.exists()) publicFile.delete() }
-        }
-        val local = item.localPath.trim()
-        if (local.isNotEmpty() && !local.startsWith("Downloads/", ignoreCase = true)) {
-            runCatching {
-                val f = java.io.File(local)
-                if (f.exists()) f.delete()
-            }
-        }
     }
 
     fun openDownload(systemDownloadId: Long): Uri? =
@@ -80,7 +77,8 @@ class DownloadHelper(private val context: Context) {
             if (!c.moveToFirst()) return "unknown"
             return when (c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))) {
                 DownloadManager.STATUS_SUCCESSFUL -> "completed"
-                DownloadManager.STATUS_FAILED -> "failed"
+                DownloadManager.STATUS_FAILED -> "failed:$systemDownloadId:" +
+                    c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
                 DownloadManager.STATUS_PAUSED -> "paused"
                 DownloadManager.STATUS_PENDING -> "pending"
                 DownloadManager.STATUS_RUNNING -> "running"
@@ -91,6 +89,5 @@ class DownloadHelper(private val context: Context) {
     }
 
     fun parseSystemId(status: String): Long? =
-        status.substringAfter(":", "").toLongOrNull()
-            ?: status.filter { it.isDigit() }.toLongOrNull()
+        status.substringAfter(':').substringBefore(':').toLongOrNull()
 }

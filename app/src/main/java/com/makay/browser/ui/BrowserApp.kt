@@ -186,6 +186,42 @@ fun BrowserApp(viewModel: BrowserViewModel) {
     val quickAccessHome by viewModel.prefs.quickAccessHome.collectAsState()
     val showBookmarkBar by viewModel.prefs.bookmarkBar.collectAsState()
     val downloads by viewModel.downloads.collectAsState()
+    val permission by viewModel.pendingDownloadPermission.collectAsState()
+    val storageLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        viewModel.resumeDownload(it)
+    }
+    LaunchedEffect(permission) {
+        if (permission != null) storageLauncher.launch(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+    }
+    var notice by remember { mutableStateOf<com.makay.browser.data.db.DownloadEntity?>(null) }
+    LaunchedEffect(notice) {
+        if (notice == null) notice = viewModel.nextDownloadNotice()
+    }
+    notice?.let { item ->
+        val success = item.status.startsWith("completed:")
+        val apk = item.fileName.endsWith(".apk", ignoreCase = true)
+        AlertDialog(
+            onDismissRequest = { notice = null },
+            title = { Text(if (success) "İndirme tamamlandı" else "İndirme tamamlanamadı") },
+            text = {
+                Text(if (success) item.fileName else item.fileName + "\n" +
+                    com.makay.browser.browser.DownloadPolicy.label(item.status))
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    notice = null
+                    if (success) viewModel.openDownload(item)
+                }) { Text(if (!success) "Tamam" else if (apk) "Yükle" else "Dosyayı aç") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    notice = null
+                    if (success) viewModel.openDownloadsFolder()
+                    else viewModel.openSheet(BrowserSheet.Downloads)
+                }) { Text(if (success) "Klasörü aç" else "İndirmeler") }
+            }
+        )
+    }
     val themeMode by viewModel.themeRepo.themeMode.collectAsState()
     val trackingProtection by viewModel.prefs.trackingProtection.collectAsState()
     val adBlocking by viewModel.prefs.adBlock.collectAsState()
@@ -1314,7 +1350,7 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                         }) { Text("Paylaş") }
                         if (ctx.isImage || ctx.url.contains('.', ignoreCase = true)) {
                             TextButton(onClick = {
-                                viewModel.downloadUrl(ctx.url)
+                                viewModel.downloadUrl(ctx.url, activeWebRef()?.settings?.userAgentString, page = activeWebRef()?.url)
                                 viewModel.dismissLinkContext()
                             }) { Text("İndir") }
                         }

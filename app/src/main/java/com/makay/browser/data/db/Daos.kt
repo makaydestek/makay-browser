@@ -134,6 +134,9 @@ interface TabGroupDao {
 
 @Dao
 interface DownloadDao {
+    @Query("SELECT EXISTS(SELECT 1 FROM downloads WHERE fileName = :name AND status NOT LIKE 'failed:%' AND status NOT LIKE 'unknown:%')")
+    suspend fun inUse(name: String): Boolean
+
     @Query("SELECT * FROM downloads ORDER BY createdAt DESC")
     fun observe(): Flow<List<DownloadEntity>>
 

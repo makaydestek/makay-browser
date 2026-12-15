@@ -32,6 +32,8 @@ import com.makay.browser.password.passwordOrigin
 import com.makay.browser.ui.theme.ThemeMode
 import com.makay.browser.ui.VideoPlayerActivity
 import com.makay.browser.vpn.WireGuardManager
+import com.makay.browser.data.db.DownloadEntity
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -130,6 +132,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     private val accountRepo = MakayAccountRepository(app)
     private val sessionStore = SessionStore(app)
     private val downloadHelper = DownloadHelper(app)
+    private val activeStates = setOf("queued", "pending", "running", "paused")
     private val passwordVault by lazy { PasswordVault.get(app) }
     val wireGuard = WireGuardManager.get(app)
     private val gson = Gson()
@@ -197,6 +200,13 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     init {
+        viewModelScope.launch(Dispatchers.IO) {
+            while (true) {
+                val rows = downloads.first { list -> list.any { it.status.substringBefore(':') in activeStates } }
+                rows.filter { it.status.substringBefore(':') in activeStates }.forEach { refreshDownload(it) }
+                kotlinx.coroutines.delay(2000)
+            }
+        }
         viewModelScope.launch(Dispatchers.IO) {
             prefs.adBlock.collectLatest { enabled ->
                 if (enabled) {
@@ -391,19 +401,39 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         _sslPrompt.value = null
     }
 
-    fun snackDownloadStarted() = snack("İndirme başladı")
+    private val enqueueLock = kotlinx.coroutines.sync.Mutex()
+    private val permissionRequest = MutableStateFlow<(() -> Unit)?>(null)
+    val pendingDownloadPermission = permissionRequest.asStateFlow()
+    private val notices = kotlinx.coroutines.channels.Channel<DownloadEntity>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+    suspend fun nextDownloadNotice() = notices.receive()
 
-    fun downloadUrl(url: String) {
-        if (url.isBlank()) return
-        viewModelScope.launch(Dispatchers.IO) {
-            runCatching {
-                downloadHelper.enqueue(url, null, null, null)
-            }.onSuccess {
-                snack("İndirme başladı")
-            }.onFailure {
-                snack(it.message ?: "İndirme başlatılamadı")
+    fun resumeDownload(granted: Boolean) {
+        val start = permissionRequest.value ?: return
+        permissionRequest.value = null
+        if (granted) start() else snack("İndirmek için depolama izni gerekiyor")
+    }
+
+    fun downloadUrl(url: String, userAgent: String? = null, disposition: String? = null,
+                    mime: String? = null, page: String? = null) {
+        if (!android.webkit.URLUtil.isNetworkUrl(url)) return snack("Bağlantı desteklenmiyor")
+        val app = getApplication<Application>()
+        fun start() {
+            viewModelScope.launch {
+                try {
+                    enqueueLock.withLock { downloadHelper.enqueue(url, userAgent, disposition, mime, page) }
+                    snack("İndirme sıraya alındı")
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    snack("İndirme başlatılamadı. Depolama iznini ve bağlantıyı kontrol edin.")
+                }
             }
         }
+        if (android.os.Build.VERSION.SDK_INT < 29 &&
+            app.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            permissionRequest.value = ::start
+        } else start()
     }
 
     fun clearBrowsingData(
@@ -452,11 +482,18 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun openDownloadsFolder() {
+        val intent = Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { getApplication<Application>().startActivity(intent) }
+            .onFailure { snack("İndirilenler klasörü açılamadı") }
+    }
+
     fun openDownload(item: com.makay.browser.data.db.DownloadEntity) {
         val id = downloadHelper.parseSystemId(item.status) ?: return
-        val uri = downloadHelper.openDownload(id) ?: return
+        val uri = downloadHelper.openDownload(id) ?: return snack("Dosya bulunamadı")
         val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "*/*")
+            setDataAndType(uri, DownloadPolicy.mime(item.fileName, getApplication<Application>().contentResolver.getType(uri)))
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         runCatching { getApplication<Application>().startActivity(intent) }
@@ -747,15 +784,21 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         snack("Şifre dolduruldu")
     }
 
+    private suspend fun refreshDownload(item: DownloadEntity) {
+        val sid = downloadHelper.parseSystemId(item.status) ?: return
+        val state = runCatching { downloadHelper.queryStatus(sid) }.getOrNull() ?: return
+        val status = if (state.startsWith("failed:")) state else "$state:$sid"
+        if (item.status == status) return
+        val updated = item.copy(status = status)
+        db.downloads().update(updated)
+        if (item.status.substringBefore(':') in activeStates && state.substringBefore(':') !in activeStates)
+            notices.trySend(updated)
+    }
+
     fun refreshDownloadStatuses() {
         viewModelScope.launch(Dispatchers.IO) {
-            downloads.value.forEach { item ->
-                val sid = downloadHelper.parseSystemId(item.status) ?: return@forEach
-                val st = downloadHelper.queryStatus(sid)
-                if (!item.status.startsWith(st)) {
-                    db.downloads().update(item.copy(status = "$st:$sid"))
-                }
-            }
+            downloads.value.filterNot { it.status.substringBefore(':') in activeStates }
+                .forEach { refreshDownload(it) }
         }
     }
 

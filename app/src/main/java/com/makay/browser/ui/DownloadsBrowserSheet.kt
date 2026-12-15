@@ -85,6 +85,7 @@ internal fun DownloadsBrowserSheet(
                         Icon(Icons.Default.Delete, contentDescription = "Sil")
                     }
                 } else if (downloads.isNotEmpty()) {
+                    TextButton(onClick = viewModel::openDownloadsFolder) { Text("Klasörü aç") }
                     TextButton(onClick = {
                         selectionMode = true
                         selected = emptySet()
@@ -114,7 +115,8 @@ internal fun DownloadsBrowserSheet(
                             onClick = {
                                 when {
                                     selectionMode -> toggle(d.id)
-                                    else -> viewModel.openDownload(d)
+                                    d.status.startsWith("completed:") -> viewModel.openDownload(d)
+                                    else -> viewModel.snackMessage(com.makay.browser.browser.DownloadPolicy.label(d.status))
                                 }
                             },
                             onLongClick = {
@@ -139,7 +141,7 @@ internal fun DownloadsBrowserSheet(
                             fontWeight = FontWeight.Medium
                         )
                         Text(
-                            d.status.substringBefore(':').replaceFirstChar { it.uppercase() },
+                            com.makay.browser.browser.DownloadPolicy.label(d.status),
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
