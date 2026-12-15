@@ -164,6 +164,14 @@ fun BookmarksBrowserSheet(vm: BrowserViewModel, bookmarks: List<BookmarkEntity>)
         selectedIds = emptySet()
     }
 
+    androidx.activity.compose.BackHandler(selectionMode || searchOpen || currentFolder != null) {
+        when {
+            selectionMode -> exitSelection()
+            searchOpen -> { searchOpen = false; bookmarkQuery = "" }
+            else -> currentFolder = null
+        }
+    }
+
     fun commitOrder(next: List<Long>) {
         orderedIds = next
         vm.reorderBookmarks(next)

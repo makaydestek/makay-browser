@@ -920,19 +920,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         snack(if (enabled) "Eklenti açıldı" else "Eklenti kapatıldı")
     }
 
-    fun openSheet(sheet: BrowserSheet) = _ui.update { state ->
-        if (state.sheet == sheet) state
-        else if (state.sheet == BrowserSheet.None) state.copy(sheet = sheet, sheetStack = emptyList())
-        else state.copy(sheet = sheet, sheetStack = (state.sheetStack + state.sheet).takeLast(12))
-    }
-
-    fun closeSheet() = _ui.update { state ->
-        val previous = state.sheetStack.lastOrNull()
-        state.copy(
-            sheet = previous ?: BrowserSheet.None,
-            sheetStack = if (previous == null) emptyList() else state.sheetStack.dropLast(1)
-        )
-    }
+    fun openSheet(sheet: BrowserSheet) = _ui.update { it.pushMenu(sheet) }
+    fun closeSheet() = _ui.update { it.popMenu() }
     fun clearSnackbar() = _ui.update { it.copy(snackbar = null) }
     fun consumePendingLoad() = _ui.update { it.copy(pendingLoadUrl = null) }
     fun consumePendingJs() = _ui.update { it.copy(pendingJs = null) }
@@ -2330,3 +2319,14 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
 }
+
+internal fun BrowserUiState.pushMenu(next: BrowserSheet): BrowserUiState = when {
+    next == sheet -> this
+    next == BrowserSheet.None || sheet == BrowserSheet.None -> copy(sheet = next, sheetStack = emptyList())
+    else -> copy(sheet = next, sheetStack = sheetStack + sheet)
+}
+
+internal fun BrowserUiState.popMenu(): BrowserUiState = copy(
+    sheet = sheetStack.lastOrNull() ?: BrowserSheet.None,
+    sheetStack = sheetStack.dropLast(1)
+)

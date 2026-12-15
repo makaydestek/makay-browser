@@ -77,6 +77,16 @@ internal fun HistoryBrowserSheet(
     var searchArmed by remember { mutableStateOf(false) }
     var pendingClear by remember { mutableStateOf<ConfirmAction?>(null) }
 
+    fun goUp() {
+        path = when (val p = path) {
+            is HistoryPath.Day -> HistoryPath.Month(p.year, p.month)
+            is HistoryPath.Month -> HistoryPath.Year(p.year)
+            is HistoryPath.Year -> HistoryPath.Root
+            HistoryPath.Root -> HistoryPath.Root
+        }
+    }
+    androidx.activity.compose.BackHandler(path !is HistoryPath.Root) { goUp() }
+
     val filtered = remember(history, filter, historyQuery) {
         val now = System.currentTimeMillis()
         val cal = Calendar.getInstance()
@@ -121,12 +131,7 @@ internal fun HistoryBrowserSheet(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (path !is HistoryPath.Root) {
                     IconButton(onClick = {
-                        path = when (val p = path) {
-                            is HistoryPath.Day -> HistoryPath.Month(p.year, p.month)
-                            is HistoryPath.Month -> HistoryPath.Year(p.year)
-                            is HistoryPath.Year -> HistoryPath.Root
-                            HistoryPath.Root -> HistoryPath.Root
-                        }
+                        goUp()
                     }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Geri")
                     }

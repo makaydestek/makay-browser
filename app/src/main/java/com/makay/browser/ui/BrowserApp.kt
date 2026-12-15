@@ -15,8 +15,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -92,8 +90,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Surface
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
@@ -101,13 +97,11 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -137,8 +131,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -783,14 +775,10 @@ fun BrowserApp(viewModel: BrowserViewModel) {
             }
         }
 
-        // Sekmeler ve Yer imleri Samsung Browser gibi tam ekran açılır.
-        if (ui.sheet == BrowserSheet.Tabs || ui.sheet == BrowserSheet.Bookmarks) {
-            Dialog(
-                onDismissRequest = viewModel::closeSheet,
-                properties = DialogProperties(usePlatformDefaultWidth = false)
-            ) {
-                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-                    if (ui.sheet == BrowserSheet.Tabs) {
+        if (ui.sheet != BrowserSheet.None) {
+            MenuPage(ui.sheet, viewModel::closeSheet) {
+                when (ui.sheet) {
+                    BrowserSheet.Tabs -> {
                         TabsSheet(
                             viewModel, ui.tabs, ui.activeTabId, ui.secretMode,
                             onEnterSecret = {
@@ -804,22 +792,8 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                                 }
                             }
                         )
-                    } else {
-                        BookmarksSheet(viewModel, bookmarks)
                     }
-                }
-            }
-        }
-
-        // Her sayfa seviyesi kendi sheet durumunu alır. Alt sayfa kaydırılarak kapatılınca
-        // önceki sayfaya dönülür; eski "Hidden" durum kalırsa Compose boş tam ekran pencere
-        // bırakır ve tüm dokunmaları yutar.
-        if (ui.sheet != BrowserSheet.None && ui.sheet != BrowserSheet.Tabs && ui.sheet != BrowserSheet.Bookmarks) {
-            ModalBottomSheet(
-                onDismissRequest = viewModel::closeSheet,
-                sheetState = key(ui.sheet) { rememberModalBottomSheetState(skipPartiallyExpanded = true) }
-            ) {
-                when (ui.sheet) {
+                    BrowserSheet.Bookmarks -> BookmarksSheet(viewModel, bookmarks)
                     BrowserSheet.Menu -> MenuSheet(
                         tools = orderedMenu(menuOrder),
                         onCustomize = { viewModel.openSheet(BrowserSheet.MenuCustomize) }
@@ -1099,7 +1073,6 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                     }
                     else -> {}
                 }
-                Spacer(Modifier.height(32.dp))
             }
         }
 

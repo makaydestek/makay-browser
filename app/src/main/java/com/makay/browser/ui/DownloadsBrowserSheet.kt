@@ -49,6 +49,11 @@ internal fun DownloadsBrowserSheet(
     var confirmDelete by remember { mutableStateOf(false) }
     var pendingSingle by remember { mutableStateOf<DownloadEntity?>(null) }
 
+    androidx.activity.compose.BackHandler(selectionMode) {
+        selectionMode = false
+        selected = emptySet()
+    }
+
     fun toggle(id: Long) {
         selected = if (id in selected) selected - id else selected + id
         if (selected.isEmpty()) selectionMode = false

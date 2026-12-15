@@ -124,7 +124,7 @@ fun BookmarkTransferSheet(vm: BrowserViewModel) {
 
     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { vm.openSheet(com.makay.browser.browser.BrowserSheet.Bookmarks) }) {
+            IconButton(onClick = { vm.closeSheet() }) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Geri")
             }
             Text("Yer imi aktarımı", fontWeight = FontWeight.Bold, fontSize = 20.sp)

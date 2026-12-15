@@ -622,6 +622,7 @@ internal fun PasswordsSheet(vm: BrowserViewModel) {
     var confirmDeleteId by remember { mutableStateOf<String?>(null) }
     val clipboard = LocalClipboardManager.current
 
+    androidx.activity.compose.BackHandler(selected != null) { selected = null }
     LaunchedEffect(Unit) { vm.refreshPasswords() }
 
     val filtered = remember(list, query) {
