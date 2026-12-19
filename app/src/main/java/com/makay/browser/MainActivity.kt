@@ -39,6 +39,7 @@ class MainActivity : FragmentActivity() {
         val keepSystemSplash = AtomicBoolean(true)
         splashScreen.setKeepOnScreenCondition { keepSystemSplash.get() }
         super.onCreate(savedInstanceState)
+        volumeControlStream = android.media.AudioManager.STREAM_MUSIC
         enableEdgeToEdge()
         // TV: açılışta soft keyboard otomatik gelmesin; yalnızca adres arama odaklı açılsın
         if (isLeanbackTv()) {
