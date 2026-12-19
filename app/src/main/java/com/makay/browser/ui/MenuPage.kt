@@ -51,12 +51,18 @@ private fun Modifier.menuBackGesture(back: () -> Unit) = pointerInput(back) {
 
 @Composable
 internal fun MenuPage(sheet: BrowserSheet, onBack: () -> Unit, content: @Composable () -> Unit) {
-    val full = sheet == BrowserSheet.Tabs || sheet == BrowserSheet.Bookmarks
-    Dialog(onDismissRequest = onBack, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    val full = sheet == BrowserSheet.Tabs || sheet == BrowserSheet.Bookmarks || sheet == BrowserSheet.Privacy
+    Dialog(
+        onDismissRequest = onBack,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
         androidx.activity.compose.BackHandler(onBack = onBack)
         val dispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
         val back: () -> Unit = { dispatcher?.onBackPressed() ?: onBack() }
-        Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding(), contentAlignment = Alignment.BottomCenter) {
+        Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing), contentAlignment = Alignment.BottomCenter) {
             Box(Modifier.matchParentSize().pointerInput(back) { detectTapGestures { back() } })
             key(sheet) {
                 val size = if (full) Modifier.fillMaxSize() else Modifier.widthIn(max = 640.dp).fillMaxWidth()
@@ -66,7 +72,7 @@ internal fun MenuPage(sheet: BrowserSheet, onBack: () -> Unit, content: @Composa
                     color = MaterialTheme.colorScheme.surface
                 ) {
                     Column(if (full) Modifier.fillMaxSize() else Modifier.fillMaxWidth()) {
-                        if (!full && sheet != BrowserSheet.BookmarkTransfer) {
+                        if (sheet != BrowserSheet.Tabs && sheet != BrowserSheet.Bookmarks && sheet != BrowserSheet.BookmarkTransfer) {
                             TextButton(onClick = back, modifier = Modifier.padding(start = 8.dp)) {
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
                                 Text(" Geri")
@@ -80,7 +86,10 @@ internal fun MenuPage(sheet: BrowserSheet, onBack: () -> Unit, content: @Composa
                                 Modifier.verticalScroll(rememberScrollState())
                             else -> Modifier
                         }
-                        Box(Modifier.fillMaxWidth().then(scroll)) { content() }
+                        val contentSize = if (sheet == BrowserSheet.Privacy)
+                            Modifier.fillMaxWidth().weight(1f)
+                        else Modifier.fillMaxWidth()
+                        Box(contentSize.then(scroll)) { content() }
                     }
                 }
             }
