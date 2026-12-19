@@ -327,7 +327,9 @@ private fun TabPreviewCard(
                             swipeOffset = (swipeOffset + dragAmount).coerceIn(-size.width.toFloat(), size.width.toFloat())
                         },
                         onDragEnd = {
-                            if (kotlin.math.abs(swipeOffset) >= swipeDismissThreshold) vm.closeTab(tab.id)
+                            if (kotlin.math.abs(swipeOffset) >= swipeDismissThreshold) {
+                                vm.closeTab(tab.id, dismissTabs = true)
+                            }
                             swipeOffset = 0f
                         },
                         onDragCancel = { swipeOffset = 0f }

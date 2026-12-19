@@ -56,7 +56,7 @@ internal fun MenuPage(sheet: BrowserSheet, onBack: () -> Unit, content: @Composa
         androidx.activity.compose.BackHandler(onBack = onBack)
         val dispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
         val back: () -> Unit = { dispatcher?.onBackPressed() ?: onBack() }
-        Box(Modifier.fillMaxSize().imePadding(), contentAlignment = Alignment.BottomCenter) {
+        Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding(), contentAlignment = Alignment.BottomCenter) {
             Box(Modifier.matchParentSize().pointerInput(back) { detectTapGestures { back() } })
             key(sheet) {
                 val size = if (full) Modifier.fillMaxSize() else Modifier.widthIn(max = 640.dp).fillMaxWidth()
@@ -65,7 +65,7 @@ internal fun MenuPage(sheet: BrowserSheet, onBack: () -> Unit, content: @Composa
                     shape = RoundedCornerShape(topStart = if (full) 0.dp else 24.dp, topEnd = if (full) 0.dp else 24.dp),
                     color = MaterialTheme.colorScheme.surface
                 ) {
-                    Column(Modifier.navigationBarsPadding()) {
+                    Column(if (full) Modifier.fillMaxSize() else Modifier.fillMaxWidth()) {
                         if (!full && sheet != BrowserSheet.BookmarkTransfer) {
                             TextButton(onClick = back, modifier = Modifier.padding(start = 8.dp)) {
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
