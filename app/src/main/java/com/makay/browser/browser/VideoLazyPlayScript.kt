@@ -8,13 +8,15 @@ package com.makay.browser.browser
  */
 object VideoLazyPlayScript {
 
-    fun enable(delayMs: Int): String {
+    fun enable(delayMs: Int, soundOn: Boolean = true): String {
         val ms = delayMs.coerceIn(0, 10_000)
+        val soundJs = if (soundOn) "true" else "false"
         return """
 (function(){
   var DELAY_MS = $ms;
+  var SOUND_ON = $soundJs;
   var api = window.__makayLazyVideoApi;
-  if (api) { api.setDelay(DELAY_MS); return; }
+  if (api) { api.setDelay(DELAY_MS); api.setSound(SOUND_ON); return; }
 
   var timers = new WeakMap();
   var dipTimers = new WeakMap();
@@ -22,6 +24,36 @@ object VideoLazyPlayScript {
   var watched = new WeakSet();
   var io = null;
   var scrollT = 0;
+  var notifiedSound = SOUND_ON;
+  var soundTimer = 0;
+  var lastGestureAt = 0;
+  function markGesture(){ lastGestureAt = Date.now(); }
+  try {
+    document.addEventListener('pointerdown', markGesture, true);
+    document.addEventListener('touchstart', markGesture, true);
+    document.addEventListener('keydown', markGesture, true);
+  } catch (eG) {}
+  function notifySound(on){
+    if (notifiedSound === on) return;
+    notifiedSound = on;
+    try { if (window.MakayBridge && MakayBridge.onVideoSound) MakayBridge.onVideoSound(!!on); } catch (eN) {}
+  }
+  function saveSound(on){
+    if (soundTimer) { clearTimeout(soundTimer); soundTimer = 0; }
+    if (on) { SOUND_ON = true; notifySound(true); return; }
+    soundTimer = setTimeout(function(){
+      soundTimer = 0;
+      SOUND_ON = false;
+      notifySound(false);
+    }, 600);
+  }
+  function applySound(v){
+    if (!SOUND_ON || !v || !v.muted || v.__makayAutoMuted) return;
+    try {
+      v.muted = false;
+      if (v.volume === 0) v.volume = 1;
+    } catch (eS) {}
+  }
 
   function clearTimer(v){
     var t = timers.get(v);
@@ -82,11 +114,13 @@ object VideoLazyPlayScript {
   function playVisible(v){
     if (DELAY_MS <= 0 || !v.isConnected || !v.paused) return;
     try {
+      applySound(v);
       var p = v.play();
       if (p && p.catch) p.catch(function(err){
         // WebView sesli oynatmayı engellerse önizlemeyi sessiz dene.
         if (!err || err.name !== 'NotAllowedError' || v.muted || v.__makayUserUnmuted ||
             !v.paused || !v.isConnected || dipTimers.has(v) || DELAY_MS <= 0) return;
+        v.__makayAutoMuted = true;
         v.muted = true;
         return v.play();
       }).catch(function(){});
@@ -126,12 +160,22 @@ object VideoLazyPlayScript {
   function watch(v){
     if (!v || v.tagName !== 'VIDEO' || watched.has(v)) return;
     watched.add(v);
-    // D14: Kullanıcının açtığı ses, sonraki arm/pause döngüsünde geri kapatılmasın
+    // D14: Kullanıcının açtığı ses, sonraki arm/pause döngüsünde geri kapatılmasın.
+    // Ses tercihi kalıcıdır: kullanıcı dokunarak açtıysa açık, kapattıysa kapalı kalır.
     try {
       v.addEventListener('volumechange', function(){
-        if (!v.muted && v.volume > 0) v.__makayUserUnmuted = true;
+        var userAction = lastGestureAt > 0 && (Date.now() - lastGestureAt) < 2000;
+        if (!v.muted && v.volume > 0) {
+          v.__makayUserUnmuted = true;
+          v.__makayAutoMuted = false;
+          if (userAction) saveSound(true);
+        } else if (v.muted) {
+          if (v.__makayAutoMuted) return;
+          if (userAction) saveSound(false);
+        }
       }, true);
     } catch (eV) {}
+    applySound(v);
     // 3: Son oynatma zamanı — döndürme sonrası sitenin yeniden başlattığı
     // programatik play() "yeni oynatma" sayılmayıp duraklatılmasın.
     try {
@@ -153,6 +197,7 @@ object VideoLazyPlayScript {
   document.addEventListener('play', function(ev){
     var v = ev.target;
     if (!v || v.tagName !== 'VIDEO') return;
+    if (SOUND_ON) applySound(v);
     if (DELAY_MS <= 0) return;
     if (allowed.has(v)) return;
     if (ev.isTrusted) { allowed.add(v); clearTimer(v); return; }
@@ -172,7 +217,8 @@ object VideoLazyPlayScript {
   }, {passive:true});
 
   window.__makayLazyVideoApi = {
-    setDelay: function(ms){ DELAY_MS = ms|0; }
+    setDelay: function(ms){ DELAY_MS = ms|0; },
+    setSound: function(on){ SOUND_ON = !!on; notifiedSound = !!on; }
   };
 })();
 """.trimIndent()

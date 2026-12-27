@@ -1,7 +1,9 @@
 package com.makay.browser
 
 import android.content.Intent
+import android.media.AudioManager
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -39,7 +41,7 @@ class MainActivity : FragmentActivity() {
         val keepSystemSplash = AtomicBoolean(true)
         splashScreen.setKeepOnScreenCondition { keepSystemSplash.get() }
         super.onCreate(savedInstanceState)
-        volumeControlStream = android.media.AudioManager.STREAM_MUSIC
+        volumeControlStream = AudioManager.STREAM_MUSIC
         enableEdgeToEdge()
         // TV: açılışta soft keyboard otomatik gelmesin; yalnızca adres arama odaklı açılsın
         if (isLeanbackTv()) {
@@ -72,6 +74,37 @@ class MainActivity : FragmentActivity() {
                 }
             }
         }
+    }
+
+    /**
+     * Donanım ses tuşları her zaman medya sesini (uygulamadaki video sesi) değiştirsin.
+     * volumeControlStream bazı cihaz/oynatıcı durumlarında yetmiyor; burada açıkça yönetilir.
+     */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val am = getSystemService(AudioManager::class.java)
+        when (event.keyCode) {
+            KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN -> {
+                if (event.action == KeyEvent.ACTION_DOWN && am != null) {
+                    val dir = if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP)
+                        AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
+                    am.adjustStreamVolume(
+                        AudioManager.STREAM_MUSIC, dir, AudioManager.FLAG_SHOW_UI
+                    )
+                }
+                return true
+            }
+            KeyEvent.KEYCODE_VOLUME_MUTE -> {
+                if (event.action == KeyEvent.ACTION_DOWN && am != null) {
+                    am.adjustStreamVolume(
+                        AudioManager.STREAM_MUSIC,
+                        AudioManager.ADJUST_TOGGLE_MUTE,
+                        AudioManager.FLAG_SHOW_UI
+                    )
+                }
+                return true
+            }
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onNewIntent(intent: Intent) {

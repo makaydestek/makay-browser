@@ -310,7 +310,8 @@ fun BrowserWebView(
             settings.setSupportMultipleWindows(true)
             // SSO (Google ile giriş) window.open gerektirir; spam onCreateWindow'da elenir.
             settings.javaScriptCanOpenWindowsAutomatically = true
-            settings.mediaPlaybackRequiresUserGesture = true
+            // Video sesli başlasın; aksi halde siteler sessiz otomatik oynatmaya düşüyor
+            settings.mediaPlaybackRequiresUserGesture = false
             settings.builtInZoomControls = true
             settings.displayZoomControls = false
             settings.useWideViewPort = true
@@ -558,6 +559,7 @@ fun BrowserWebView(
                         settings.allowContentAccess = false
                         settings.safeBrowsingEnabled = viewModel.prefs.safeBrowsing.value
                         settings.setSupportMultipleWindows(false)
+                        settings.mediaPlaybackRequiresUserGesture = false
                         settings.javaScriptCanOpenWindowsAutomatically = true
                         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                         settings.userAgentString = chromeLikeUa(defaultUa, desktopMode)
@@ -851,7 +853,8 @@ fun BrowserWebView(
                         PageBridgeScript.watchers(
                             capture, delayMs, adHide,
                             viewModel.prefs.trackingProtection.value != TrackingProtection.OFF,
-                            viewModel.prefs.customAdFilters.value
+                            viewModel.prefs.customAdFilters.value,
+                            viewModel.prefs.videoSoundOn.value
                         ),
                         null
                     )

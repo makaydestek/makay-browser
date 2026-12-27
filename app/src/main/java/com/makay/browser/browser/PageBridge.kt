@@ -48,6 +48,11 @@ class MakayJsBridge(
     }
 
     @JavascriptInterface
+    fun onVideoSound(on: Boolean) {
+        viewModel.setVideoSoundOn(on)
+    }
+
+    @JavascriptInterface
     fun onVideoPlayback(state: String?) {
         // O13: Arka planda çalan video, aktif sekmenin "oynuyor" durumunu
         // ele geçirip yeni sekmede istenmeyen otomatik tam ekranı tetikliyordu.
@@ -102,11 +107,12 @@ object PageBridgeScript {
         videoAutoplayDelayMs: Int = 1500,
         adHide: Boolean = true,
         trackingProtection: Boolean = true,
-        customAdFilters: Collection<String> = emptyList()
+        customAdFilters: Collection<String> = emptyList(),
+        videoSoundOn: Boolean = true
     ): String = buildString {
         append(ssoAssist())
         if (trackingProtection) append(PrivacyGuardScript.ENABLE)
-        append(VideoLazyPlayScript.enable(videoAutoplayDelayMs))
+        append(VideoLazyPlayScript.enable(videoAutoplayDelayMs, videoSoundOn))
         append(VideoPlaybackScript.ENABLE)
         if (adHide) append(AdHideScript.withCustomFilters(customAdFilters))
         if (captureLogin) {

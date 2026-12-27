@@ -18,7 +18,7 @@ function page(delay = 2000) {
   }));
   const observed = new Set(), timers = new Map();
   let notify;
-  vm.runInNewContext(source.replace('$ms', delay), {
+  vm.runInNewContext(source.replace('$ms', delay).replace('$soundJs', 'true'), {
     window: {addEventListener() {}},
     document: {querySelectorAll: () => videos, addEventListener() {}},
     IntersectionObserver: class {

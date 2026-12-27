@@ -615,6 +615,11 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         if (_videoPlaying.value != playing) _videoPlaying.value = playing
     }
 
+    /** JS köprüsü: kullanıcının son video ses tercihi kalıcı olsun. */
+    fun setVideoSoundOn(on: Boolean) {
+        if (prefs.videoSoundOn.value != on) prefs.setVideoSoundOn(on)
+    }
+
     /** O13: Sekme bazlı oynatma durumu — yalnız aktif sekme global state'i etkiler. */
     private val videoPlayingTabs =
         java.util.Collections.synchronizedSet(mutableSetOf<String>())
@@ -2260,7 +2265,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         val delayMs = prefs.videoAutoplayDelaySec.value.coerceIn(0, 5) * 1000
         val scripts = buildString {
             if (prefs.trackingProtection.value != TrackingProtection.OFF) append(PrivacyGuardScript.ENABLE)
-            append(VideoLazyPlayScript.enable(delayMs))
+            append(VideoLazyPlayScript.enable(delayMs, prefs.videoSoundOn.value))
             append(VideoPlaybackScript.ENABLE)
             if (prefs.adBlock.value && !activeSiteAdBlockingDisabled()) {
                 append(AdHideScript.withCustomFilters(prefs.customAdFilters.value))

@@ -85,6 +85,10 @@ class BrowserPreferences private constructor(context: Context) {
     private val _videoAssistant = MutableStateFlow(prefs.getBoolean("video_assistant", true))
     val videoAssistant: StateFlow<Boolean> = _videoAssistant.asStateFlow()
 
+    /** Son kullanılan video ses durumu — varsayılan açık; kullanıcı kapatırsa hatırlanır. */
+    private val _videoSoundOn = MutableStateFlow(prefs.getBoolean("video_sound_on", true))
+    val videoSoundOn: StateFlow<Boolean> = _videoSoundOn.asStateFlow()
+
     /**
      * Video otomatik oynatma gecikmesi (saniye).
      * 0 = kaydırırken oynatma (yalnızca dokununca), 1–5 = o kadar sn görünür kalınca oyna.
@@ -206,6 +210,7 @@ class BrowserPreferences private constructor(context: Context) {
     fun setJavascript(v: Boolean) { prefs.edit().putBoolean("javascript", v).apply(); _javascript.value = v }
     fun setBlockPopups(v: Boolean) { prefs.edit().putBoolean("block_popups", v).apply(); _blockPopups.value = v }
     fun setVideoAssistant(v: Boolean) { prefs.edit().putBoolean("video_assistant", v).apply(); _videoAssistant.value = v }
+    fun setVideoSoundOn(v: Boolean) { prefs.edit().putBoolean("video_sound_on", v).apply(); _videoSoundOn.value = v }
 
     fun setVideoAutoplayDelaySec(sec: Int) {
         val v = sec.coerceIn(0, 5)
