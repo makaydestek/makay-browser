@@ -22,6 +22,7 @@
     <string name="cd_bookmark">Yer imi</string>
     <string name="cd_secure_lock">Güvenli bağlantı</string>
     <string name="vpn_use_wireguard">Yerleşik tünel kapalı — WireGuard kullanın</string>
+    <string name="vpn_tunnel_active">VPN tüneli etkin</string>
     <string name="secret_screenshots">Gizli modda ekran görüntüsü</string>
     <string name="restore_session">Sekmeleri geri yükle</string>
     <string name="save_passwords">Şifre kaydet / öner</string>

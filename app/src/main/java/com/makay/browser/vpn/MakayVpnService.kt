@@ -10,7 +10,7 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.makay.browser.R
-import com.makay.browser.ui.MainActivity
+import com.makay.browser.MainActivity
 
 class MakayVpnService : VpnService() {
 

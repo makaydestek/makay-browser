@@ -1,6 +1,5 @@
 package com.makay.browser.vpn
 
-import android.app.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -10,6 +9,7 @@ import androidx.core.content.FileProvider
 import com.makay.browser.data.SecurePrefsFactory
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 import java.security.SecureRandom
 import java.util.Base64
@@ -113,7 +113,7 @@ class WireGuardManager(context: Context) {
         return FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)
     }
 
-    fun connectViaOfficialApp(): Result<Intent> {
+    fun connectViaOfficialApp(): kotlin.Result<Intent> {
         val cfg = loadConfig()
             ?: return Result.failure(IllegalStateException("Kayıtlı WireGuard yapılandırması yok"))
         val uri = confFileUri(cfg)
@@ -147,7 +147,8 @@ class WireGuardManager(context: Context) {
 
     fun openWireGuardOrStore(context: Context): String {
         return try {
-            val intent = connectViaOfficialApp().getOrThrow()
+            val result = connectViaOfficialApp()
+            val intent = result.getOrThrow()
             context.startActivity(intent)
             setVpnConnected(true)
             if (isWireGuardInstalled()) {
@@ -155,17 +156,15 @@ class WireGuardManager(context: Context) {
             } else {
                 "WireGuard yüklü değil — yapılandırma dosyası paylaşıldı; önce WireGuard kurun"
             }
-        } catch (e: ActivityNotFoundException) {
-            runCatching { context.startActivity(playStoreIntent()) }
-            "WireGuard mağazadan kurulmalı"
         } catch (e: Exception) {
+            runCatching { context.startActivity(playStoreIntent()) }
             e.message ?: "VPN başlatılamadı"
         }
     }
 
     fun disconnectVpn() {
         setVpnConnected(false)
-        val stop = Intent(ACTION_DISCONNECT).setPackage(app.packageName)
+        val stop = Intent("com.makay.browser.vpn.DISCONNECT").setPackage(app.packageName)
         runCatching { app.startService(stop) }
     }
 

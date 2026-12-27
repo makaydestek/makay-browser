@@ -9,6 +9,7 @@ import android.webkit.URLUtil
 import com.makay.browser.data.db.BrowserDatabase
 import com.makay.browser.data.db.DownloadEntity
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.io.File
 
