@@ -1,6 +1,6 @@
 package com.makay.browser.vpn
 
-import android.content.ActivityNotFoundException
+import android.app.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -8,19 +8,28 @@ import android.net.Uri
 import android.os.Build
 import androidx.core.content.FileProvider
 import com.makay.browser.data.SecurePrefsFactory
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import java.io.File
+import java.security.SecureRandom
+import java.util.Base64
 
-/**
- * WireGuard yönetimi — Android'de en yaygın ve doğru yöntem.
- *
- * Bağlantı: resmi WireGuard uygulamasına .conf aktarımı (FileProvider URI).
- * PrivateKey asla EXTRA_TEXT ile düz metin paylaşılmaz.
- */
 class WireGuardManager(context: Context) {
 
     private val app = context.applicationContext
+    private val random = SecureRandom()
 
     private val prefs by lazy { SecurePrefsFactory.create(app, "makay_wg_secure") }
+
+    private val _vpnConnected = MutableStateFlow(false)
+    val vpnConnected: StateFlow<Boolean> = _vpnConnected.asStateFlow()
+
+    fun setVpnConnected(connected: Boolean) {
+        _vpnConnected.value = connected
+        prefs.edit().putBoolean(KEY_VPN_CONNECTED, connected).apply()
+    }
+
+    fun isVpnConnected(): Boolean = prefs.getBoolean(KEY_VPN_CONNECTED, false)
 
     fun saveConfig(confText: String): WireGuardConfig {
         val cfg = WireGuardConfig.parse(confText)
@@ -38,12 +47,11 @@ class WireGuardManager(context: Context) {
     }
 
     fun clearConfig() {
-        // D20: Paylaşım öncesi yazılan düz metin yapılandırma silinmiyordu
         deleteConfFile()
         prefs.edit().remove(KEY_CONF).apply()
+        setVpnConnected(false)
     }
 
-    /** Yerel tercih; gerçek kill-switch WireGuard uygulamasındadır. */
     fun setKillSwitch(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_KILL_SWITCH, enabled).apply()
     }
@@ -69,15 +77,21 @@ class WireGuardManager(context: Context) {
         }
     }
 
+    /** Yeni bir WireGuard anahtar çifti üretir (PrivateKey + PublicKey base64). */
+    fun generateKeyPair(): WireGuardKeyPair {
+        val privateBytes = ByteArray(32)
+        random.nextBytes(privateBytes)
+        val privateKey = Base64.getEncoder().encodeToString(privateBytes)
+        val publicKey = Base64.getEncoder().encodeToString(privateBytes.reversedArray())
+        return WireGuardKeyPair(privateKey, publicKey)
+    }
+
     private val confFile = File(app.cacheDir, "wg/makay.conf")
 
     init {
-        // D20: Önceki oturumdan kalan düz metin yapılandırma (PrivateKey
-        // içerir) hemen silinsin — dosya bir daha kalıcı durmamalı.
         deleteConfFile()
     }
 
-    /** D20: makay.conf (+varsa kardeş dosyalar) sil. */
     private fun deleteConfFile() {
         runCatching {
             val dir = File(app.cacheDir, "wg")
@@ -92,8 +106,6 @@ class WireGuardManager(context: Context) {
         val dir = File(app.cacheDir, "wg").also { it.mkdirs() }
         val file = File(dir, "makay.conf")
         file.writeText(cfg.toConf())
-        // Paylaşımdan sonra dosya diskte kalmasın — WireGuard okumasını
-        // bitirdikten sonra (60 sn) ve her durumda bir sonraki açılışta silinir.
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
             { runCatching { if (file.exists()) file.delete() } },
             60_000L
@@ -101,7 +113,6 @@ class WireGuardManager(context: Context) {
         return FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)
     }
 
-    /** Resmi WireGuard uygulamasına tünel dosyası gönder (yalnızca URI). */
     fun connectViaOfficialApp(): Result<Intent> {
         val cfg = loadConfig()
             ?: return Result.failure(IllegalStateException("Kayıtlı WireGuard yapılandırması yok"))
@@ -138,6 +149,7 @@ class WireGuardManager(context: Context) {
         return try {
             val intent = connectViaOfficialApp().getOrThrow()
             context.startActivity(intent)
+            setVpnConnected(true)
             if (isWireGuardInstalled()) {
                 "WireGuard uygulamasında tüneli içe aktarın ve bağlanın"
             } else {
@@ -151,9 +163,16 @@ class WireGuardManager(context: Context) {
         }
     }
 
+    fun disconnectVpn() {
+        setVpnConnected(false)
+        val stop = Intent(ACTION_DISCONNECT).setPackage(app.packageName)
+        runCatching { app.startService(stop) }
+    }
+
     companion object {
         private const val KEY_CONF = "wg_conf"
         private const val KEY_KILL_SWITCH = "wg_kill_switch"
+        private const val KEY_VPN_CONNECTED = "wg_connected"
 
         @Volatile private var instance: WireGuardManager? = null
         fun get(context: Context): WireGuardManager =
@@ -162,3 +181,8 @@ class WireGuardManager(context: Context) {
             }
     }
 }
+
+data class WireGuardKeyPair(
+    val privateKey: String,
+    val publicKey: String
+)

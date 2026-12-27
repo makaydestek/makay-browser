@@ -13,7 +13,13 @@ object DefaultBrowserHelper {
 
     fun isDefaultBrowser(context: Context): Boolean {
         return try {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://makay.local/probe"))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val rm = context.getSystemService(RoleManager::class.java)
+                if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_BROWSER)) {
+                    return rm.isRoleHeld(RoleManager.ROLE_BROWSER)
+                }
+            }
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com"))
             val resolve = intent.resolveActivity(context.packageManager) ?: return false
             resolve.packageName == context.packageName
         } catch (_: Exception) {

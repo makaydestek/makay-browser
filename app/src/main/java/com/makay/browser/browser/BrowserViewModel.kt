@@ -1,5 +1,6 @@
 package com.makay.browser.browser
 
+import android.app.Activity
 import android.app.Application
 import android.content.Intent
 import android.graphics.Bitmap
@@ -29,6 +30,7 @@ import com.makay.browser.data.db.TabGroupEntity
 import com.makay.browser.password.PasswordVault
 import com.makay.browser.password.SavedCredential
 import com.makay.browser.password.passwordOrigin
+import com.makay.browser.ui.PdfViewerActivity
 import com.makay.browser.ui.theme.ThemeMode
 import com.makay.browser.ui.VideoPlayerActivity
 import com.makay.browser.vpn.WireGuardManager
@@ -497,11 +499,23 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun openDownload(item: com.makay.browser.data.db.DownloadEntity) {
         val id = downloadHelper.parseSystemId(item.status) ?: return
         val uri = downloadHelper.openDownload(id) ?: return snack("Dosya bulunamadı")
+        val mime = DownloadPolicy.mime(item.fileName, getApplication<Application>().contentResolver.getType(uri))
+        val ctx = getApplication<Application>()
+        if (mime == "application/pdf") {
+            viewModelScope.launch {
+                val localPath = downloadHelper.localPathForId(id)
+                if (localPath.isNotBlank()) {
+                    val act = ctx as? Activity ?: return@launch
+                    act.startActivity(PdfViewerActivity.intent(act, localPath))
+                }
+            }
+            return
+        }
         val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, DownloadPolicy.mime(item.fileName, getApplication<Application>().contentResolver.getType(uri)))
+            setDataAndType(uri, mime)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        runCatching { getApplication<Application>().startActivity(intent) }
+        runCatching { ctx.startActivity(intent) }
             .onFailure { snack("Dosya açılamadı") }
     }
 
@@ -2190,6 +2204,19 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun exportHistoryHtml(onReady: (String?) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val current = db.history().observeRecent(0, 5000).first()
+            if (current.isEmpty()) {
+                snack("Dışa aktarılacak geçmiş yok")
+                withContext(Dispatchers.Main) { onReady(null) }
+                return@launch
+            }
+            val html = BookmarkExporter.buildHistoryHtml(current)
+            withContext(Dispatchers.Main) { onReady(html) }
+        }
+    }
+
     fun exportBackupTo(uri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
@@ -2229,6 +2256,11 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun setAdBlocking(enabled: Boolean) {
         if (prefs.adBlock.value == enabled) return
         prefs.setAdBlock(enabled)
+        navReload()
+    }
+
+    fun setKidsMode(enabled: Boolean) {
+        prefs.setKidsMode(enabled)
         navReload()
     }
 

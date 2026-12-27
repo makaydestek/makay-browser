@@ -220,6 +220,7 @@ fun BrowserApp(viewModel: BrowserViewModel) {
     val customAdFilters by viewModel.prefs.customAdFilters.collectAsState()
     val safeBrowsing by viewModel.prefs.safeBrowsing.collectAsState()
     val vpnEnabled by viewModel.prefs.vpnEnabled.collectAsState()
+    val kidsMode by viewModel.prefs.kidsMode.collectAsState()
     val searchEngine by viewModel.prefs.searchEngine.collectAsState()
     val homePage by viewModel.prefs.homePage.collectAsState()
     val videoAssist by viewModel.prefs.videoAssistant.collectAsState()
@@ -905,6 +906,7 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                         textZoom = textZoom,
                         blockPopups = blockPopups,
                         vpnEnabled = vpnEnabled,
+                        kidsMode = kidsMode,
                         updateChecking = updateState?.checking == true,
                         updateDownloading = updateState?.downloading == true,
                         updateMessage = updateState?.statusMessage ?: updateState?.error,
@@ -957,6 +959,7 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                         onScanQr = { qrLauncher.launch(Intent(context, QrScanActivity::class.java)) },
                         onOpenPasswords = { viewModel.openSheet(BrowserSheet.Passwords) },
                         onOpenVpn = { viewModel.openSheet(BrowserSheet.Vpn) },
+                        onKidsMode = { viewModel::setKidsMode },
                         onOpenPrivacyPolicy = { viewModel.openSheet(BrowserSheet.PrivacyPolicy) },
                         onOpenVideoPip = { viewModel.openVideoPip() }
                     )

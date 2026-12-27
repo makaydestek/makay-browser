@@ -4,6 +4,7 @@ import android.content.Context
 import com.google.gson.Gson
 import com.makay.browser.data.db.BookmarkEntity
 import com.makay.browser.data.db.BrowserDatabase
+import com.makay.browser.data.db.HistoryEntity
 import com.makay.browser.data.db.QuickAccessEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -23,6 +24,7 @@ class MakayAccountRepository(context: Context) {
     data class SyncBundle(
         val email: String? = null,
         val bookmarks: List<BookmarkEntity>? = null,
+        val history: List<HistoryEntity>? = null,
         val quickAccess: List<QuickAccessEntity>? = null,
         val exportedAt: Long = System.currentTimeMillis()
     )
@@ -35,8 +37,9 @@ class MakayAccountRepository(context: Context) {
 
     suspend fun exportLocalBackupJson(): String = withContext(Dispatchers.IO) {
         val bookmarks = db.bookmarks().observe(false).first()
+        val history = db.history().observeRecent(0, 5000).first()
         val qa = db.quickAccess().observe().first()
-        gson.toJson(SyncBundle(bookmarks = bookmarks, quickAccess = qa))
+        gson.toJson(SyncBundle(bookmarks = bookmarks, history = history, quickAccess = qa))
     }
 
     suspend fun importLocalBackup(file: File): Boolean = withContext(Dispatchers.IO) {
@@ -48,6 +51,7 @@ class MakayAccountRepository(context: Context) {
             val bundle = gson.fromJson(json, SyncBundle::class.java)
             require(bundle != null && (bundle.bookmarks != null || bundle.quickAccess != null))
             bundle.bookmarks.orEmpty().forEach { db.bookmarks().upsert(it.copy(id = 0)) }
+            bundle.history.orEmpty().forEach { db.history().insert(it.copy(id = 0)) }
             bundle.quickAccess.orEmpty().forEach { db.quickAccess().upsert(it.copy(id = 0)) }
             true
         }.getOrDefault(false)

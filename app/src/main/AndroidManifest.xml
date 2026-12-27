@@ -70,7 +70,7 @@
 
     <application
         android:name=".MakayBrowserApplication"
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:fullBackupContent="@xml/backup_rules"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
@@ -117,6 +117,11 @@
             android:theme="@style/Theme.MakayBrowser" />
 
         <activity
+            android:name=".ui.PdfViewerActivity"
+            android:exported="false"
+            android:theme="@style/Theme.MakayBrowser" />
+
+        <activity
             android:name=".ui.VideoPlayerActivity"
             android:exported="false"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
@@ -131,6 +136,10 @@
             android:permission="android.permission.BIND_VPN_SERVICE">
             <intent-filter>
                 <action android:name="android.net.VpnService" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="com.makay.browser.vpn.CONNECT" />
+                <action android:name="com.makay.browser.vpn.DISCONNECT" />
             </intent-filter>
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"

@@ -156,6 +156,7 @@ internal fun SettingsSheet(
     textZoom: Int,
     blockPopups: Boolean,
     vpnEnabled: Boolean,
+    kidsMode: Boolean,
     updateChecking: Boolean,
     updateDownloading: Boolean,
     updateMessage: String?,
@@ -191,6 +192,7 @@ internal fun SettingsSheet(
     onScanQr: () -> Unit,
     onOpenPasswords: () -> Unit,
     onOpenVpn: () -> Unit,
+    onKidsMode: (Boolean) -> Unit,
     onOpenPrivacyPolicy: () -> Unit,
     onOpenVideoPip: () -> Unit
 ) {
@@ -444,6 +446,7 @@ internal fun SettingsSheet(
                     "WireGuard VPN",
                     if (vpnEnabled) "Açık" else "Kapalı / yapılandır"
                 ) { onOpenVpn() }
+                SwitchRow("Çocuk modu", kidsMode, onKidsMode)
             }
         }
 

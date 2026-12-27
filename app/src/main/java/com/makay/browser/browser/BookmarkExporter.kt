@@ -9,6 +9,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import com.makay.browser.data.db.BookmarkEntity
+import com.makay.browser.data.db.HistoryEntity
 import java.io.File
 
 object BookmarkExporter {
@@ -25,6 +26,20 @@ object BookmarkExporter {
             val title = b.title.trim().ifBlank { UrlUtils.displayHost(b.url) }
             append(title).append(" | ").append(b.url.trim()).appendLine()
         }
+    }
+
+    /** Geçmiş için basit HTML tablo dışa aktarımı. */
+    fun buildHistoryHtml(history: List<HistoryEntity>): String = buildString {
+        appendLine("<!DOCTYPE html>")
+        appendLine("<html><head><meta charset=\"UTF-8\"><title>Makay Browser Geçmiş</title></head>")
+        appendLine("<body><h1>Geçmiş</h1><table border=\"1\">")
+        appendLine("<tr><th>Tarih</th><th>Başlık</th><th>URL</th></tr>")
+        history.forEach { h ->
+            val date = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault())
+                .format(java.util.Date(h.visitedAt))
+            appendLine("<tr><td>$date</td><td>${h.title}</td><td>${h.url}</td></tr>")
+        }
+        appendLine("</table></body></html>")
     }
 
     /** Paylaşım için cache’e yazar; tek tıkla diğer tarayıcıya gönderilir. */

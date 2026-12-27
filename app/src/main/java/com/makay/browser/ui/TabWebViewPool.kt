@@ -19,9 +19,7 @@ class TabWebViewPool(
 ) {
     private val views = object : LinkedHashMap<String, WebView>(maxLive + 1, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, WebView>?): Boolean {
-            if (size <= maxLive || eldest == null) return false
-            // Aktif sekme eldest olmasın diye çağıran trimExcept kullanır
-            return false
+            return size > maxLive
         }
     }
 

@@ -10,6 +10,7 @@ import com.makay.browser.data.db.BrowserDatabase
 import com.makay.browser.data.db.DownloadEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 
 class DownloadHelper(private val context: Context) {
 
@@ -95,4 +96,13 @@ class DownloadHelper(private val context: Context) {
 
     fun parseSystemId(status: String): Long? =
         status.substringAfter(':').substringBefore(':').toLongOrNull()
+
+    suspend fun localPathForId(systemId: Long): String {
+        val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+        return runCatching {
+            val all = BrowserDatabase.get(context).downloads().observe().first()
+            val item = all.firstOrNull { it.status.contains(":$systemId") }
+            if (item != null) File(dir, item.fileName).absolutePath else ""
+        }.getOrDefault("")
+    }
 }

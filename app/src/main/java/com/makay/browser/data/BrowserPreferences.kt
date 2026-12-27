@@ -108,6 +108,10 @@ class BrowserPreferences private constructor(context: Context) {
     private val _secretScreenshots = MutableStateFlow(prefs.getBoolean("secret_shots", false))
     val secretScreenshots: StateFlow<Boolean> = _secretScreenshots.asStateFlow()
 
+    /** Çocuk modu açıkken bahis / yetişkin içerik sunucuları her zaman engellenir. */
+    private val _kidsMode = MutableStateFlow(prefs.getBoolean("kids_mode", false))
+    val kidsMode: StateFlow<Boolean> = _kidsMode.asStateFlow()
+
     private val _savePasswords = MutableStateFlow(prefs.getBoolean("save_passwords", true))
     val savePasswords: StateFlow<Boolean> = _savePasswords.asStateFlow()
 
@@ -220,6 +224,8 @@ class BrowserPreferences private constructor(context: Context) {
     fun setSafeBrowsing(v: Boolean) { prefs.edit().putBoolean("safe_browsing", v).apply(); _safeBrowsing.value = v }
     fun setSecretStay(v: Boolean) { prefs.edit().putBoolean("secret_stay", v).apply(); _secretStay.value = v }
     fun setSecretScreenshots(v: Boolean) { prefs.edit().putBoolean("secret_shots", v).apply(); _secretScreenshots.value = v }
+
+    fun setKidsMode(v: Boolean) { prefs.edit().putBoolean("kids_mode", v).apply(); _kidsMode.value = v }
     fun setSavePasswords(v: Boolean) { prefs.edit().putBoolean("save_passwords", v).apply(); _savePasswords.value = v }
     fun setRestoreSession(v: Boolean) { prefs.edit().putBoolean("restore_session", v).apply(); _restoreSession.value = v }
     fun setHistoryDays(v: Int) { prefs.edit().putInt("history_days", v).apply(); _historyDays.value = v }

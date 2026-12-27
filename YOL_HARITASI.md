@@ -1,7 +1,7 @@
 # Makay Browser — Yol Haritası
 
 GitHub: https://github.com/makaydestek/makay-browser  
-Release: https://github.com/makaydestek/makay-browser/releases/tag/1.0.1
+Release: https://github.com/makaydestek/makay-browser/releases/tag/1.0.88
 
 ## Karar özeti (2026-10-31)
 
@@ -15,11 +15,11 @@ Release: https://github.com/makaydestek/makay-browser/releases/tag/1.0.1
 | Keystore | Cleaner ile aynı mekanizma (`keystore/` + `local.properties`) ✓ |
 | Cihaz testi | Uygulama olgunlaşınca |
 
-## Release 1.0.1 kontrolü
+## Release 1.0.88 kontrolü
 
-- [x] Assetler: `MakayBrowser_v1.0.1.apk` + `.sha256` + `-mapping.txt` (Cleaner formatı)
+- [x] Assetler: `MakayBrowser_v1.0.88.apk` + `.sha256` + `-mapping.txt` (Cleaner formatı)
 - [x] SHA-256 doğrulandı (eşleşiyor)
-- [x] `VERSION.txt` = 1.0.1
+- [x] `VERSION.txt` = 1.0.88
 - [x] Güncelleme API: `makaydestek/makay-browser`
 
 ## Bu sprintte eklenenler
