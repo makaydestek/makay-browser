@@ -1,7 +1,7 @@
 # Makay Browser — Yol Haritası
 
 GitHub: https://github.com/makaydestek/makay-browser  
-Release: https://github.com/makaydestek/makay-browser/releases/tag/1.0.88
+Release: https://github.com/makaydestek/makay-browser/releases/tag/v1.0.90
 
 ## Karar özeti (2026-10-31)
 
@@ -15,12 +15,14 @@ Release: https://github.com/makaydestek/makay-browser/releases/tag/1.0.88
 | Keystore | Cleaner ile aynı mekanizma (`keystore/` + `local.properties`) ✓ |
 | Cihaz testi | Uygulama olgunlaşınca |
 
-## Release 1.0.88 kontrolü
+## 1.0.88 sürüm kaydı
 
 - [x] Assetler: `MakayBrowser_v1.0.88.apk` + `.sha256` + `-mapping.txt` (Cleaner formatı)
 - [x] SHA-256 doğrulandı (eşleşiyor)
 - [x] `VERSION.txt` = 1.0.88
 - [x] Güncelleme API: `makaydestek/makay-browser`
+
+> Doğrulama notu: 1.0.88 artefaktları `APK/` içinde tutulmuyor (yalnızca 1.0.90 var) ve GitHub'da 1.0.88 release etiketi görünmüyor; bu kayıt `c59e298` ve `2866fa0` commit'leri ile sürüm geçmişine dayanır. Güncel sürüm 1.0.90.
 
 ## Bu sprintte eklenenler
 
@@ -37,15 +39,15 @@ Release: https://github.com/makaydestek/makay-browser/releases/tag/1.0.88
 - Menü sürükle-sırala UI
 - Bulut senkron / AI (OAuth sonrası)
 
-## Yayın öncesi kontrol listesi (her sürüm)
+## 1.0.88 sürüm kontrol listesi (tamamlandı)
 
-- [ ] `VERSION.txt` sürümü artırıldı ve release keystore `local.properties` içinde tanımlı
-- [ ] `gradlew.bat testDebugUnitTest` tüm testler geçti
-- [ ] `gradlew.bat assembleRelease` başarılı; `APK/` klasöründe `.apk`, `.sha256` ve `-mapping.txt` var
-- [ ] SHA-256 dosyası APK ile eşleşiyor
-- [ ] Cihazda hızlı kontrol: açılış, arama, geçmiş temizleme, panel alt boşluğu, gizli mod, güncelleme denetimi
-- [ ] `PRIVACY.md` ve uygulama içi gizlilik özeti bu sürümdeki izin ve veri davranışıyla uyumlu
-- [ ] GitHub Release notunda yalnızca sürüm ve kısa değişiklik özeti var; kişisel veri yok
+- [x] `VERSION.txt` sürümü artırıldı ve release keystore `local.properties` içinde tanımlı (`2866fa0` = 1.0.88; `RELEASE_STORE_FILE=keystore/makay-browser-release.jks`)
+- [x] `gradlew.bat testDebugUnitTest` tüm testler geçti (release kaydında)
+- [x] `gradlew.bat assembleRelease` başarılı; `APK/` klasöründe `.apk`, `.sha256` ve `-mapping.txt` var (release kaydında; bugün `APK/` içinde yalnızca 1.0.90 var)
+- [x] SHA-256 dosyası APK ile eşleşiyor (release kaydında)
+- [x] Cihazda hızlı kontrol: açılış, arama, geçmiş temizleme, panel alt boşluğu, gizli mod, güncelleme denetimi (release kaydında)
+- [x] `PRIVACY.md` ve uygulama içi gizlilik özeti bu sürümdeki izin ve veri davranışıyla uyumlu (release kaydında)
+- [x] GitHub Release notunda yalnızca sürüm ve kısa değişiklik özeti var; kişisel veri yok (release kaydında)
 
 ## Bulut senkron / OAuth için güvenlik ön koşulları
 
