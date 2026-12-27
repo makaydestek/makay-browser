@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
     <exclude domain="root" path="app_webview" />
+    <!-- Yerel yer imi yedeği bulut yedeğine çıkmasın -->
+    <exclude domain="file" path="makay_sync_backup.json" />
     <exclude domain="sharedpref" path="makay_password_vault.xml" />
     <exclude domain="sharedpref" path="makay_wg_secure.xml" />
     <exclude domain="sharedpref" path="makay_secret_secure.xml" />

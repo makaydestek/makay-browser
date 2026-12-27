@@ -86,6 +86,7 @@ class QrScanActivity : ComponentActivity() {
     }
 }
 
+@androidx.annotation.OptIn(androidx.camera.core.ExperimentalGetImage::class)
 @Composable
 private fun QrCameraScreen(
     lifecycleOwner: LifecycleOwner,

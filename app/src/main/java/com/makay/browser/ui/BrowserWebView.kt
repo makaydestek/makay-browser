@@ -303,6 +303,8 @@ fun BrowserWebView(
             settings.javaScriptEnabled = javascriptEnabled
             settings.domStorageEnabled = true
             settings.databaseEnabled = false
+            // Arama alanlarına yazılanlar otomatik doldurma kaydı olarak tutulmasın
+            settings.saveFormData = false
             settings.loadsImagesAutomatically = !viewModel.prefs.dataSaver.value
             settings.mixedContentMode = mixedContentModeFor(viewModel)
             settings.setSupportMultipleWindows(true)
@@ -549,6 +551,12 @@ fun BrowserWebView(
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
                         settings.databaseEnabled = true
+                        // Ana WebView ile aynı güvenlik ayarları: form kaydı tutma,
+                        // yerel dosya erişimi yok, sistem korumalı taraması açık.
+                        settings.saveFormData = false
+                        settings.allowFileAccess = false
+                        settings.allowContentAccess = false
+                        settings.safeBrowsingEnabled = viewModel.prefs.safeBrowsing.value
                         settings.setSupportMultipleWindows(false)
                         settings.javaScriptCanOpenWindowsAutomatically = true
                         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE

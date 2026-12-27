@@ -20,7 +20,8 @@ class DownloadHelper(private val context: Context) {
         url: String,
         userAgent: String?,
         contentDisposition: String?,
-        mimeType: String?, page: String?
+        mimeType: String?, page: String?,
+        recordInDb: Boolean = true
     ): Long = withContext(Dispatchers.IO) {
         val type = mimeType?.substringBefore(';')?.trim()?.takeUnless { it.isBlank() || it == "application/octet-stream" }
         val base = DownloadPolicy.safeName(URLUtil.guessFileName(url, contentDisposition, type))
@@ -45,15 +46,19 @@ class DownloadHelper(private val context: Context) {
             setAllowedOverRoaming(true)
         }
         val systemId = dm.enqueue(req).also { check(it > 0) }
-        db.downloads().insert(
-            DownloadEntity(
-                fileName = name,
-                url = url,
-                localPath = "Downloads/$name",
-                status = "queued:$systemId",
-                bytesTotal = 0
+        // Gizli modda indirme kaydı veritabanına yazılmaz; dosya adı ve adres
+        // normal moddaki İndirmeler listesine sızmasın.
+        if (recordInDb) {
+            db.downloads().insert(
+                DownloadEntity(
+                    fileName = name,
+                    url = url,
+                    localPath = "Downloads/$name",
+                    status = "queued:$systemId",
+                    bytesTotal = 0
+                )
             )
-        )
+        }
         systemId
     }
 

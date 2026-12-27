@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -196,8 +197,77 @@ internal fun SettingsSheet(
     var homeDraft by remember(homePage) { mutableStateOf(homePage) }
     var showHomeEditor by remember { mutableStateOf(false) }
     var showAdFilterEditor by remember { mutableStateOf(false) }
+    var showPermissionsInfo by remember { mutableStateOf(false) }
+    val permissionContext = LocalContext.current
+    val notificationsEnabled = remember {
+        runCatching {
+            permissionContext.getSystemService(android.app.NotificationManager::class.java)
+                .areNotificationsEnabled()
+        }.getOrDefault(true)
+    }
     var adFilterDraft by remember(customAdFilters) {
         mutableStateOf(customAdFilters.sorted().joinToString("\n"))
+    }
+
+    if (showPermissionsInfo) {
+        AlertDialog(
+            onDismissRequest = { showPermissionsInfo = false },
+            title = { Text("İzinler ve bildirimler") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(
+                        "İzinler yalnız gerekli olduğunda sorulur. Vermek istemediğiniz bir izin " +
+                            "uygulamayı çalışmaktan alıkoymaz.",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
+                    val items = listOf(
+                        "İnternet" to "Web sayfalarını açmak, güncelleme denetimi ve reklam filtre listelerini indirmek için.",
+                        "Bildirimler" to "Yeni sürüm, tamamlanan indirme ve açık VPN bildirimi için. Kapalıysa uygulama içi uyarılar çalışmaya devam eder.",
+                        "Kamera" to "QR kod taramak ve yalnız siz izin verirseniz bir sitenin kamera isteği için.",
+                        "Mikrofon" to "Yalnızca bir site ses isteyip siz onay verirseniz kullanılır.",
+                        "Konum" to "Yalnızca bir site konum isteyip siz onay verirseniz kullanılır.",
+                        "Depolama (Android 9 ve altı)" to "İndirilen dosyayı ve yer imi dışa aktarımını İndirilenler klasörüne kaydetmek için. Android 10 ve üzerinde istenmez.",
+                        "Biyometrik" to "Yalnızca gizli mod kilidini açmak için.",
+                        "VPN" to "Yalnızca siz WireGuard bağlantısını başlatırsanız kullanılır.",
+                        "Bilinmeyen uygulama kurulumu" to "Yalnızca SHA-256 ve imzası doğrulanmış güncelleme APK’sını kurmak için istenir."
+                    )
+                    items.forEach { (name, reason) ->
+                        Text(name, fontWeight = FontWeight.Medium, fontSize = 14.sp)
+                        Text(
+                            reason,
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(bottom = 8.dp)
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showPermissionsInfo = false }) { Text("Tamam") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    val intent = android.content.Intent(
+                        android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS
+                    ).putExtra(
+                        android.provider.Settings.EXTRA_APP_PACKAGE,
+                        permissionContext.packageName
+                    )
+                    runCatching { permissionContext.startActivity(intent) }.onFailure {
+                        runCatching {
+                            permissionContext.startActivity(
+                                android.content.Intent(
+                                    android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    android.net.Uri.parse("package:${permissionContext.packageName}")
+                                )
+                            )
+                        }
+                    }
+                }) { Text("Bildirim ayarları") }
+            }
+        )
     }
 
     if (showHomeEditor) {
@@ -505,6 +575,10 @@ internal fun SettingsSheet(
         }
         item {
             SettingsGroupCard {
+                SettingsNavRow(
+                    "İzinler ve bildirimler",
+                    if (notificationsEnabled) "Bildirimler açık" else "Bildirimler kapalı"
+                ) { showPermissionsInfo = true }
                 SettingsNavRow("Gizlilik politikası") { onOpenPrivacyPolicy() }
                 SettingsNavRow("GitHub Releases") { onOpenReleases() }
                 SettingsNavRow("Kaynak depo", BuildConfig.UPDATE_GITHUB_URL) { onOpenGithub() }

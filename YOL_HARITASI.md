@@ -37,6 +37,25 @@ Release: https://github.com/makaydestek/makay-browser/releases/tag/1.0.1
 - Menü sürükle-sırala UI
 - Bulut senkron / AI (OAuth sonrası)
 
+## Yayın öncesi kontrol listesi (her sürüm)
+
+- [ ] `VERSION.txt` sürümü artırıldı ve release keystore `local.properties` içinde tanımlı
+- [ ] `gradlew.bat testDebugUnitTest` tüm testler geçti
+- [ ] `gradlew.bat assembleRelease` başarılı; `APK/` klasöründe `.apk`, `.sha256` ve `-mapping.txt` var
+- [ ] SHA-256 dosyası APK ile eşleşiyor
+- [ ] Cihazda hızlı kontrol: açılış, arama, geçmiş temizleme, panel alt boşluğu, gizli mod, güncelleme denetimi
+- [ ] `PRIVACY.md` ve uygulama içi gizlilik özeti bu sürümdeki izin ve veri davranışıyla uyumlu
+- [ ] GitHub Release notunda yalnızca sürüm ve kısa değişiklik özeti var; kişisel veri yok
+
+## Bulut senkron / OAuth için güvenlik ön koşulları
+
+- OAuth akışı sistem tarayıcısı + PKCE ile yürütülmeli; istemci sırrı APK içine gömülmemeli.
+- Erişim ve yenileme jetonları Android Keystore ile şifrelenip EncryptedSharedPreferences içinde tutulmalı, yedekleme dışında kalmalı.
+- Sunucu adresi sabit ve HTTPS olmalı; yönlendirme alan adları beyaz listede olmalı.
+- Senkron yükü yalnız kullanıcı başlatınca gönderilmeli; şifre kasası ve VPN yapılandırması senkrondan hariç tutulmalı.
+- Silme ve çıkış işlemleri yerel veriyi ve jetonları temizlemeli; gizlilik metni güncellenmeli.
+- Yayın öncesi bağımsız güvenlik incelemesi ve test hesabıyla uçtan uca deneme yapılmalı.
+
 ## Karşılaştırma sonrası uygulanabilir geliştirmeler
 
 - WebView renderer kapanırsa etkilenen sekme temizlenip yenilenir; kullanıcıya bildirim gösterilir.

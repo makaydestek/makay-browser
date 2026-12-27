@@ -420,7 +420,12 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         fun start() {
             viewModelScope.launch {
                 try {
-                    enqueueLock.withLock { downloadHelper.enqueue(url, userAgent, disposition, mime, page) }
+                    enqueueLock.withLock {
+                        downloadHelper.enqueue(
+                            url, userAgent, disposition, mime, page,
+                            recordInDb = !_ui.value.secretMode
+                        )
+                    }
                     snack("İndirme sıraya alındı")
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
@@ -897,6 +902,20 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         • Reklam/izleyici engelleme ve korumalı tarama cihaz üzerinde çalışır.
         • WireGuard: yapılandırma cihazda saklanır; tünel resmi WireGuard uygulaması ile kurulur.
         • GoodbyeDPI Windows içindir; Android’de kullanılmaz.
+        • Gizli mod: geçmiş, indirme kaydı, çerezler ve form verileri kalıcı olarak saklanmaz; çıkışta gizli oturumun çerezleri ve site verileri silinir.
+        • Eski arama önerileri: Geçmiş → Temizle, WebView otomatik doldurma kayıtlarını siler. Yeni arama kayıtları tutulmaz.
+        • Şifre yöneticisi ekranı ekran görüntüsüne ve uygulama önizlemesine kapatılır.
+        
+        İzinler ve nedenleri bu cihazda yalnız işlem sırasında sorulur:
+        • İnternet: web sayfaları, güncelleme denetimi ve filtre listeleri.
+        • Bildirimler: yeni sürüm bildirimi, indirme bildirimi ve açık VPN bildirimi. İzin vermezseniz uygulama içi uyarılar çalışmaya devam eder.
+        • Kamera: QR kod tarama ve siz izin verirseniz sitelerin kamera isteği.
+        • Mikrofon: yalnızca bir site ses isteyip siz izin verirseniz.
+        • Konum: yalnızca bir site konum isteyip siz izin verirseniz.
+        • Depolama (Android 9 ve altı): indirilen dosyayı ve yer imi dışa aktarımını İndirilenler klasörüne kaydetmek için. Android 10 ve üzerinde bu izin gerekmez.
+        • Biyometrik: yalnızca gizli mod kilidini açmak için.
+        • VPN: yalnızca siz WireGuard bağlantısını başlatırsanız kullanılır.
+        • Bilinmeyen uygulama kurulumu: yalnızca doğrulanmış güncelleme APK’sını kurmak için istenir.
         
         Tam metin: uygulama deposundaki PRIVACY.md
     """.trimIndent()
@@ -1725,6 +1744,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     fun clearHistory() {
         viewModelScope.launch(Dispatchers.IO) {
             db.history().clearNormal()
+            // WebView otomatik doldurma kayıtları (arama alanındaki eski aramalar) da silinsin
+            BrowsingDataCleaner.clearSavedFormData(getApplication())
             // O17: "Geri" hâlâ eski sayfalara gidiyordu — havuz da temizlensin
             notifyWebHistoryCleared()
             snack("Geçmiş temizlendi")

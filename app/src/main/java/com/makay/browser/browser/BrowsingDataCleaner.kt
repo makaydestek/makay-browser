@@ -4,6 +4,7 @@ import android.content.Context
 import android.webkit.CookieManager
 import android.webkit.WebStorage
 import android.webkit.WebView
+import android.webkit.WebViewDatabase
 import com.makay.browser.data.db.BrowserDatabase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -25,14 +26,9 @@ object BrowsingDataCleaner {
                     flush()
                 }
                 WebStorage.getInstance().deleteAllData()
-                // O17: Havuz dışı boş bir WebView'daki clearHistory() hiçbir şeyi
-                // temizlemiyordu — canlı WebView'ler ayrıca havuz üzerinden temizlenir.
-                runCatching {
-                    WebView(app).apply {
-                        clearFormData()
-                        destroy()
-                    }
-                }
+            }
+            if (includeCookies || includeHistory) {
+                clearSavedFormDataOnMain(app)
             }
         }
         // O8: disk I/O ana thread'de ANR üretiyordu
@@ -47,6 +43,22 @@ object BrowsingDataCleaner {
                 db.clearAllDownloads()
             }
         }
+    }
+
+    /**
+     * WebView otomatik doldurma (form) kayıtlarını siler.
+     * O17: Havuz dışı boş bir WebView'daki clearFormData() hiçbir şeyi temizlemiyordu;
+     * kalıcı kayıtlar WebViewDatabase'de tutulur. google.com gibi arama alanlarında
+     * eski aramaların (saat simgeli öneriler) listede kalmasının nedeni bu kayıtlardır.
+     */
+    suspend fun clearSavedFormData(context: Context) {
+        withContext(Dispatchers.Main) {
+            clearSavedFormDataOnMain(context.applicationContext)
+        }
+    }
+
+    private fun clearSavedFormDataOnMain(app: Context) {
+        runCatching { WebViewDatabase.getInstance(app).clearFormData() }
     }
 
     fun clearCookiesOnly() {

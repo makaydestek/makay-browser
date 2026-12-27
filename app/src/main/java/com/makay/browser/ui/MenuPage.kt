@@ -12,13 +12,24 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.makay.browser.browser.BrowserSheet
 import kotlin.math.abs
 
@@ -49,9 +60,23 @@ private fun Modifier.menuBackGesture(back: () -> Unit) = pointerInput(back) {
     }
 }
 
+private fun safeDrawingInsets(view: android.view.View): Insets? {
+    val wi = ViewCompat.getRootWindowInsets(view) ?: return null
+    return wi.getInsets(
+        WindowInsetsCompat.Type.systemBars() or
+            WindowInsetsCompat.Type.displayCutout() or
+            WindowInsetsCompat.Type.ime()
+    )
+}
+
 @Composable
 internal fun MenuPage(sheet: BrowserSheet, onBack: () -> Unit, content: @Composable () -> Unit) {
     val full = sheet == BrowserSheet.Tabs || sheet == BrowserSheet.Bookmarks || sheet == BrowserSheet.Privacy
+    // Dialog penceresi kendi inset'lerini her cihazda doğru iletmiyor (Compose 1.7 hatası):
+    // alt sistem çubuğu boşluğu düşmeyince Sekmeler/Geçmiş/Ayarlar gibi panellerin alt
+    // bölümü ekran dışına taşıyordu. Bu yüzden ev sahibi Activity penceresinin güvenli
+    // alan ölçüsü de okunur ve iki kaynağın büyüğü uygulanır.
+    val hostView = LocalView.current
     Dialog(
         onDismissRequest = onBack,
         properties = DialogProperties(
@@ -62,7 +87,43 @@ internal fun MenuPage(sheet: BrowserSheet, onBack: () -> Unit, content: @Composa
         androidx.activity.compose.BackHandler(onBack = onBack)
         val dispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
         val back: () -> Unit = { dispatcher?.onBackPressed() ?: onBack() }
-        Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing), contentAlignment = Alignment.BottomCenter) {
+        val layoutDirection = LocalLayoutDirection.current
+        val density = LocalDensity.current
+        val composePadding = WindowInsets.safeDrawing.asPaddingValues()
+        var hostInset by remember(hostView) { mutableStateOf<Insets?>(null) }
+        DisposableEffect(hostView) {
+            fun read() {
+                val value = safeDrawingInsets(hostView)
+                if (value != null && value != hostInset) hostInset = value
+            }
+            read()
+            val listener = android.view.View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> read() }
+            hostView.addOnLayoutChangeListener(listener)
+            onDispose { hostView.removeOnLayoutChangeListener(listener) }
+        }
+        val host = hostInset
+        val padLeft = maxOf(
+            composePadding.calculateLeftPadding(layoutDirection),
+            with(density) { (host?.left ?: 0).toDp() }
+        )
+        val padTop = maxOf(
+            composePadding.calculateTopPadding(),
+            with(density) { (host?.top ?: 0).toDp() }
+        )
+        val padRight = maxOf(
+            composePadding.calculateRightPadding(layoutDirection),
+            with(density) { (host?.right ?: 0).toDp() }
+        )
+        val padBottom = maxOf(
+            composePadding.calculateBottomPadding(),
+            with(density) { (host?.bottom ?: 0).toDp() }
+        )
+        Box(
+            Modifier
+                .fillMaxSize()
+                .padding(start = padLeft, top = padTop, end = padRight, bottom = padBottom),
+            contentAlignment = Alignment.BottomCenter
+        ) {
             Box(Modifier.matchParentSize().pointerInput(back) { detectTapGestures { back() } })
             key(sheet) {
                 val size = if (full) Modifier.fillMaxSize() else Modifier.widthIn(max = 640.dp).fillMaxWidth()

@@ -350,9 +350,13 @@ fun BrowserApp(viewModel: BrowserViewModel) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
 
-    LaunchedEffect(ui.secretMode, secretScreenshots) {
+    LaunchedEffect(ui.secretMode, secretScreenshots, ui.sheet) {
         val window = activity?.window ?: return@LaunchedEffect
-        if (ui.secretMode && !secretScreenshots) {
+        // Şifre yöneticisi her zaman ekran görüntüsüne kapalıdır; gizli mod
+        // yalnızca kullanıcı izin verirse (secretScreenshots) açılır.
+        val protectScreen = (ui.secretMode && !secretScreenshots) ||
+            ui.sheet == BrowserSheet.Passwords
+        if (protectScreen) {
             window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)

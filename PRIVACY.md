@@ -2,7 +2,7 @@
 
 **Uygulama:** Makay Browser (`com.makay.browser`)  
 **Geliştirici:** Murat AKAY / Makay Destek  
-**Son güncelleme:** 2026-11-12
+**Son güncelleme:** 2026-12-27
 **Dağıtım:** Sideload / yerel (Google Play zorunlu değildir)
 
 ## Toplanan veriler
@@ -26,11 +26,15 @@
 
 ## İzinler (amaç)
 
-- **İnternet:** web tarama, güncelleme, filtre listesi  
-- **Kamera:** QR ve site kamera isteği  
-- **Mikrofon / konum:** yalnızca site talep ederse  
-- **VPN:** WireGuard tüneli (kullanıcı yapılandırması)  
-- **Bildirim:** indirme / güncelleme  
+- **İnternet:** web tarama, güncelleme denetimi, filtre listesi indirme  
+- **Kamera:** QR tarama ve site kamera isteği  
+- **Mikrofon / konum:** yalnızca site talep eder ve kullanıcı onay verirse  
+- **VPN:** yalnızca kullanıcı WireGuard bağlantısını başlatırsa  
+- **Bildirim:** yeni sürüm, tamamlanan indirme ve açık VPN bildirimi. İzin verilmezse uygulama içi uyarılar çalışmaya devam eder.  
+- **Depolama (yalnız Android 9 ve altı):** indirilen dosya ve yer imi dışa aktarımı. Android 10+ sürümlerde istenmez.  
+- **Biyometrik:** yalnızca gizli mod kilidi için  
+- **Bilinmeyen uygulama kurulumu:** yalnızca doğrulanmış güncelleme APK’sı için  
+- Uygulama, kullanılmayan medya ve depolama okuma izinleri istemez. İzinlerin nedeni uygulama içinde **Ayarlar → İzinler ve bildirimler** bölümünde açıklanır.
 
 ## Güvenlik önlemleri
 
@@ -40,7 +44,10 @@
 - Korumalı tarama (zararlı host kalıpları)  
 - Reklam engelleme, yerleşik kuralları ve reklam engelleme açıkken otomatik güncellenen EasyList ile AdGuard Türkçe listelerini kullanır. Liste indirmelerine gezilen sayfanın adresi eklenmez.
 - Akıllı izleme engelleme ayrı ayarlanır. Dengeli ve Sıkı modlar bilinen izleyicileri ve takip parametrelerini filtreler. Sıkı mod ayrıca üçüncü taraf çerezlerini ve HTTPS sayfalarındaki HTTP kaynaklarını sınırlar.
-- Gizli mod: geçmiş diske yazılmaz; isteğe bağlı PIN / biyometrik  
+- Gizli mod: geçmiş ve indirme kaydı diske yazılmaz; çıkışta gizli oturumun çerezleri ve site verileri silinir, normal oturum girişleri geri yüklenir. Gizli modda indirilen dosyalar cihazın İndirilenler klasörüne kaydedilir. İsteğe bağlı PIN / biyometrik kilidi vardır.  
+- Şifre yöneticisi ekranı ekran görüntüsüne ve uygulama önizlemesine kapatılır.  
+- WebView otomatik doldurma kayıtları tutulmaz; Geçmiş → Temizle mevcut form önerilerini de siler.  
+- Bulut yedekleme; geçmiş, yer imleri veritabanı, şifreler, VPN yapılandırması ve yerel yer imi yedeği dosyasını kapsamaz.  
 
 ## Üçüncü taraf
 
