@@ -154,6 +154,33 @@ object AdHideScript {
     return GAMBLING_TEXT.test(value) || GAMBLING_CATEGORY.test(value) ||
       (BETTING_BRAND.test(value) && AD_CONTEXT_TEXT.test(value));
   }
+  // Video kaynağı için sıkı bahis kanıtı: yalnızca alan adı etiketi veya yol
+  // parçası marka adının kendisi olan URL'ler eşleşir. Sorgu metnindeki
+  // rastgele "bet" / marka geçişleri içerik videosunu reklam yapmaz.
+  function isGamblingSrc(url){
+    if (!url) return false;
+    if (hasUserFilter(url)) return true;
+    var raw = url.toString();
+    try {
+      var u = new URL(raw, document.baseURI);
+      var host = (u.hostname || '').toLowerCase().replace(/\.$/, '');
+      if (host && (/(^|\.)misli\.com$/.test(host) || /(^|\.)bethub\.io$/.test(host))) return true;
+      if (host) {
+        var labels = host.split('.');
+        for (var i = 0; i < labels.length; i++) {
+          if (labels[i] && GAMBLING_HREF.test(labels[i] + '.')) return true;
+        }
+      }
+      var path = (u.pathname || '').toLowerCase();
+      var parts = path.split(/[^a-z0-9]+/);
+      for (var j = 0; j < parts.length; j++) {
+        if (parts[j].length >= 3 && GAMBLING_HREF.test(parts[j] + '.')) return true;
+      }
+    } catch (e) {
+      return hasUserFilter(raw) || GAMBLING_HREF.test(raw);
+    }
+    return false;
+  }
   var AD_LIKE = /(reklam|advert|sponsor|promo|banner|bonus|ad-slot|ad_unit|adunit|ad-overlay|preroll|pre-roll|midroll|ima-ad|video-ad|player-ad|(^|[\s_-])ad([\s_-]|$))/i;
   function inject(){
     if (document.getElementById('makay-adhide')) return;
@@ -166,6 +193,16 @@ object AdHideScript {
   function hideEl(el){
     if (!el || el.getAttribute('data-makay-gamble') === '1') return;
     if (el === document.body || el === document.documentElement) return;
+    // İçerik videosu taşıyan kapsayıcı reklam sınıfına benzese bile gizlenmez;
+    // aksi halde oynatıcı alanı tamamen kapanır. Doğrulanmış reklam videoları
+    // (IMA/VAST veya bahis kaynaklı) istisnadır.
+    try {
+      var embedded = el.tagName === 'VIDEO' ? el : (el.querySelector ? el.querySelector('video') : null);
+      if (embedded &&
+          !(embedded.closest && embedded.closest('.ima-ad-container, [data-ad-media="true"]')) &&
+          embedded.getAttribute('data-makay-active-ad') === null &&
+          !isGamblingSrc(embedded.currentSrc || embedded.src || '')) return;
+    } catch (eVideo) {}
     el.setAttribute('data-makay-gamble', '1');
     el.style.setProperty('display', 'none', 'important');
     el.style.setProperty('visibility', 'hidden', 'important');
@@ -272,7 +309,8 @@ object AdHideScript {
       var adish = document.querySelectorAll('[class*="reklam"],[id*="reklam"],[class*="advert"],[class*="sponsor"],[class*="promo"],[class*="banner"],[class*="bonus"],[class*="ad-"],[id*="ad-"],[aria-label*="Reklam"],[aria-label*="Sponsorlu"],[aria-label*="Sponsored"]');
       for (var i = 0; i < adish.length; i++) {
         var el = adish[i];
-        if (el.getAttribute('data-makay-gamble') === '1') continue;
+        if (el.tagName === 'VIDEO' || el.getAttribute('data-makay-gamble') === '1') continue;
+        if (el.querySelector && el.querySelector('video')) continue;
         var full = el.textContent || '';
         if (!full || full.length > 400) continue;
         if (!hasGamblingCue(full) && !hasUserFilter(full)) continue;
@@ -283,6 +321,8 @@ object AdHideScript {
       for (var v = 0; v < vids.length; v++) {
         var vid = vids[v];
         var vh = vid.offsetHeight || 0;
+        var vr = null;
+        try { vr = vid.getBoundingClientRect(); } catch (eVR) {}
         var parent = vid.parentElement;
         for (var depth = 0; parent && depth < 4; depth++) {
           if (parent === document.body || parent === document.documentElement) break;
@@ -290,12 +330,25 @@ object AdHideScript {
           for (var k = 0; k < kids.length; k++) {
             var kid = kids[k];
             if (kid === vid || kid.contains(vid)) continue;
+            if (kid.tagName === 'VIDEO' || (kid.querySelector && kid.querySelector('video'))) continue;
             if (kid.getAttribute('data-makay-gamble') === '1') continue;
             var kt = kid.textContent || '';
-            if (!kt || kt.length > 400 || (!hasGamblingCue(kt) && !hasUserFilter(kt))) continue;
+            var kl = ((kid.getAttribute('aria-label') || '') + ' ' +
+              (kid.getAttribute('title') || '') + ' ' + kt);
+            if (!kl.trim() || kl.length > 400 || (!hasGamblingCue(kl) && !hasUserFilter(kl))) continue;
             var h = kid.offsetHeight || 0;
             var pos = '';
             try { pos = window.getComputedStyle(kid).position || ''; } catch (e) {}
+            var overlaps = true;
+            try {
+              if (vr) {
+                var kr = kid.getBoundingClientRect();
+                overlaps = kr.width > 2 && kr.height > 2 &&
+                  kr.left < vr.right && kr.right > vr.left &&
+                  kr.top < vr.bottom && kr.bottom > vr.top;
+              }
+            } catch (eGeo) {}
+            if (!overlaps) continue;
             if (pos === 'absolute' || pos === 'fixed' || (vh > 0 && h > 0 && h < vh * 1.3)) {
               hideEl(kid);
             }
@@ -423,8 +476,7 @@ object AdHideScript {
       for (var i = 0; i < vids.length; i++) {
         var v = vids[i];
         if (!rendered(v)) continue;
-        if (!v.paused && !v.ended &&
-            (GAMBLING_HREF.test(v.currentSrc || v.src || '') || hasUserFilter(v.currentSrc || v.src || ''))) return v;
+        if (!v.paused && !v.ended && isGamblingSrc(v.currentSrc || v.src || '')) return v;
         var p = v.parentElement;
         for (var d = 0; p && d < 4; d++, p = p.parentElement) {
           if (p === document.body || p === document.documentElement) break;
@@ -436,7 +488,8 @@ object AdHideScript {
               (el.getAttribute('title') || '') + ' ' +
               (el.textContent || ''));
             var link = el.closest('a[href]') || el.querySelector('a[href]');
-            if (!GAMBLING_HREF.test(link ? link.href : '') &&
+            var linkHref = link ? link.href : '';
+            if (!isGamblingSrc(linkHref) &&
                 (label.length > 400 || (!hasGamblingCue(label) && !hasUserFilter(label)))) continue;
             var position = window.getComputedStyle(el).position;
             if (position !== 'absolute' && position !== 'fixed') continue;
@@ -455,8 +508,8 @@ object AdHideScript {
   }
 
     // Kısa üçüncü taraf videolar (özellikle 3-5 sn bahis pre-roll'ları) için
-    // ad adı/markası olmayan son çare. 60 sn sınırı gerçek kısa içerikleri de
-    // hızlandırdığı için yalnızca 12 sn altındaki klipleri kapsa.
+    // son çare. Yalnızca 12 sn altındaki VE kaynak URL'si bahis kanıtı taşıyan
+    // klipleri kapsar; kanıtsız kısa içerik videoları oynatılmaya devam eder.
     var SHORT_AD_MAX = 12;
   function isForeignFrame(){
     try { return window.top !== window && window.top.location.hostname !== location.hostname; }
@@ -473,10 +526,14 @@ object AdHideScript {
       for (var i = 0; i < vids.length; i++) {
         var v = vids[i];
         if (!isPlaying(v) || !(v.duration > 0 && v.duration <= SHORT_AD_MAX)) continue;
-        if (foreign) return v;
-        var host = '';
-        try { host = new URL(v.currentSrc || v.src || '').hostname.toLowerCase(); } catch (e) {}
-        if (host && !sameSite(host)) return v;
+        var src = v.currentSrc || v.src || '';
+        if (!foreign) {
+          var host = '';
+          try { host = new URL(src, document.baseURI).hostname.toLowerCase(); } catch (e) {}
+          if (!host || sameSite(host)) continue;
+        }
+        if (!isGamblingSrc(src)) continue;
+        return v;
       }
     } catch (e) {}
     return null;
@@ -493,18 +550,22 @@ object AdHideScript {
     try {
       var playerAd = findSeparateAdVideo();
       var v = playerAd || findGamblingAdVideo() || findShortAdVideo();
-      if (concealed && (concealed.video !== playerAd || concealed.source !== playerAd.currentSrc)) {
+      var vSource = v ? (v.currentSrc || v.src || '') : '';
+      if (concealed && (!playerAd || concealed.video !== playerAd ||
+          concealed.source !== (playerAd.currentSrc || playerAd.src || ''))) {
         restoreConcealed();
       }
-      if (accelerated && (accelerated.video !== v || accelerated.source !== v.currentSrc)) {
+      if (accelerated && (!v || accelerated.video !== v || accelerated.source !== vSource)) {
+        try {
           if (accelerated.video.playbackRate >= 8) accelerated.video.playbackRate = accelerated.rate;
           if (accelerated.video.muted === true) accelerated.video.muted = accelerated.muted;
+        } catch (eRestore) {}
         accelerated = null;
       }
-      var source = v ? v.currentSrc : null;
+      var source = v ? vSource : null;
       var skipped = clickSkip();
       heavySweep(false);
-      if (skipped || !v || !v.isConnected || !isPlaying(v) || v.currentSrc !== source) return;
+      if (skipped || !v || !v.isConnected || !isPlaying(v) || (v.currentSrc || v.src || '') !== source) return;
       if (v === playerAd && !concealed) {
         v.setAttribute('data-makay-active-ad', '');
         concealed = {video: v, source: source};
@@ -523,7 +584,7 @@ object AdHideScript {
           v.playbackRate = 16;
           var muted = v.muted;
           v.muted = true;
-          accelerated = {video: v, source: v.currentSrc, rate: rate, muted: muted};
+          accelerated = {video: v, source: source, rate: rate, muted: muted};
         }
       } catch(e){}
     } catch(e){}
