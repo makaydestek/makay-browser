@@ -71,7 +71,7 @@ private fun safeDrawingInsets(view: android.view.View): Insets? {
 
 @Composable
 internal fun MenuPage(sheet: BrowserSheet, onBack: () -> Unit, content: @Composable () -> Unit) {
-    val full = sheet == BrowserSheet.Tabs || sheet == BrowserSheet.Bookmarks || sheet == BrowserSheet.Privacy
+    val full = sheet == BrowserSheet.Tabs || sheet == BrowserSheet.Bookmarks || sheet == BrowserSheet.History || sheet == BrowserSheet.Downloads || sheet == BrowserSheet.Privacy
     // Dialog penceresi kendi inset'lerini her cihazda doğru iletmiyor (Compose 1.7 hatası):
     // alt sistem çubuğu boşluğu düşmeyince Sekmeler/Geçmiş/Ayarlar gibi panellerin alt
     // bölümü ekran dışına taşıyordu. Bu yüzden ev sahibi Activity penceresinin güvenli
@@ -133,7 +133,7 @@ internal fun MenuPage(sheet: BrowserSheet, onBack: () -> Unit, content: @Composa
                     color = MaterialTheme.colorScheme.surface
                 ) {
                     Column(if (full) Modifier.fillMaxSize() else Modifier.fillMaxWidth()) {
-                        if (sheet != BrowserSheet.Tabs && sheet != BrowserSheet.Bookmarks && sheet != BrowserSheet.BookmarkTransfer) {
+                        if (sheet != BrowserSheet.Tabs && sheet != BrowserSheet.Bookmarks && sheet != BrowserSheet.BookmarkTransfer && sheet != BrowserSheet.History && sheet != BrowserSheet.Downloads) {
                             TextButton(onClick = back, modifier = Modifier.padding(start = 8.dp)) {
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
                                 Text(" Geri")
