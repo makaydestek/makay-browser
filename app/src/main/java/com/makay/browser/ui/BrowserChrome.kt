@@ -151,7 +151,8 @@ internal fun TopAddressBar(
     onReload: () -> Unit,
     onToggleBookmark: () -> Unit,
     onOpenPrivacy: () -> Unit,
-    onOpenSiteInfo: () -> Unit
+    onOpenSiteInfo: () -> Unit,
+    onDeleteSuggestion: (HistoryEntity) -> Unit = {}
 ) {
     // Samsung: ★ 🔒 google.com  ↻ + koruma rozeti
     val isTv = LocalContext.current.isLeanbackTv()
@@ -512,6 +513,17 @@ internal fun TopAddressBar(
                                         overflow = TextOverflow.Ellipsis,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onDeleteSuggestion(item) },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Close,
+                                        contentDescription = "Öneriyi sil",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp)
                                     )
                                 }
                             }

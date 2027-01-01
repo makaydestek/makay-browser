@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
@@ -253,7 +254,11 @@ internal fun HistoryBrowserSheet(
             // Arama: düz liste
             LazyColumn {
                 items(filtered, key = { it.id }) { h ->
-                    HistorySiteRow(h) { viewModel.openHistoryItem(h) }
+                    HistorySiteRow(
+                        item = h,
+                        onClick = { viewModel.openHistoryItem(h) },
+                        onDelete = { viewModel.deleteHistoryItem(h) }
+                    )
                 }
             }
         } else {
@@ -329,7 +334,11 @@ internal fun HistoryBrowserSheet(
                     }
                     LazyColumn {
                         items(sites, key = { it.id }) { h ->
-                            HistorySiteRow(h) { viewModel.openHistoryItem(h) }
+                            HistorySiteRow(
+                                item = h,
+                                onClick = { viewModel.openHistoryItem(h) },
+                                onDelete = { viewModel.deleteHistoryItem(h) }
+                            )
                         }
                     }
                 }
@@ -378,36 +387,55 @@ private fun FolderRow(title: String, subtitle: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun HistorySiteRow(item: HistoryEntity, onClick: () -> Unit) {
+private fun HistorySiteRow(
+    item: HistoryEntity,
+    onClick: () -> Unit,
+    onDelete: () -> Unit
+) {
     val isTv = LocalContext.current.isLeanbackTv()
     val timeFmt = remember {
         SimpleDateFormat("HH:mm", Locale.getDefault())
     }
-    Column(
+    Row(
         Modifier
             .fillMaxWidth()
             .tvFocusRing(isTv, RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 10.dp, horizontal = 4.dp)
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            item.title.ifBlank { item.url },
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Text(
-            item.url,
-            fontSize = 12.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Text(
-            timeFmt.format(Date(item.visitedAt)),
-            fontSize = 11.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        Column(
+            Modifier
+                .weight(1f)
+                .clickable(onClick = onClick)
+                .padding(vertical = 10.dp)
+        ) {
+            Text(
+                item.title.ifBlank { item.url },
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                item.url,
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                timeFmt.format(Date(item.visitedAt)),
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        IconButton(onClick = onDelete) {
+            Icon(
+                Icons.Default.Close,
+                contentDescription = "Kaydı sil",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(2.dp)
+            )
+        }
     }
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
 }

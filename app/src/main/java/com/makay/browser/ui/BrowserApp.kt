@@ -588,6 +588,7 @@ fun BrowserApp(viewModel: BrowserViewModel) {
                 onToggleBookmark = viewModel::toggleBookmark,
                 onOpenPrivacy = { viewModel.openSheet(BrowserSheet.Privacy) },
                 onOpenSiteInfo = { viewModel.openSheet(BrowserSheet.SiteInfo) },
+                onDeleteSuggestion = { item -> viewModel.deleteHistorySuggestion(item.url) },
                 onOpenInstalledWebApp = { app ->
                     InstalledWebAppResolver.open(context, app, tab.url)
                 }

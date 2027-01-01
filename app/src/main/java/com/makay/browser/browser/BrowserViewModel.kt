@@ -1771,6 +1771,21 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Tek geçmiş kaydını onay sormadan sil (Geçmiş sayfasındaki X). */
+    fun deleteHistoryItem(item: HistoryEntity) {
+        viewModelScope.launch(Dispatchers.IO) {
+            db.history().deleteByIds(listOf(item.id))
+        }
+    }
+
+    /** Adres çubuğu önerisindeki X: bu adresin tüm geçmiş kayıtlarını onay sormadan sil. */
+    fun deleteHistorySuggestion(url: String) {
+        if (url.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            db.history().deleteByUrl(url)
+        }
+    }
+
     /** O23: Yalnız görünen (filtreli/aramalı) kayıtları sil — tüm geçmiş değil. */
     fun clearHistoryItems(items: List<HistoryEntity>) {
         val ids = items.map { it.id }

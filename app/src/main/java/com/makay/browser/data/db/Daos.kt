@@ -79,6 +79,10 @@ interface HistoryDao {
     /** O23: Filtreli/aramalı temizleme — yalnız görünen kayıtlar silinir. */
     @Query("DELETE FROM history WHERE id IN (:ids)")
     suspend fun deleteByIds(ids: List<Long>)
+
+    /** Adres çubuğu önerisi: bu adrese ait tüm normal geçmiş kayıtları silinir. */
+    @Query("DELETE FROM history WHERE url = :url AND secret = 0")
+    suspend fun deleteByUrl(url: String)
 }
 
 @Dao
